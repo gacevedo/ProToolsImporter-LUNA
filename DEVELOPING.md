@@ -30,5 +30,11 @@ mutes and their automation (`0x260a`), markers (`0x2030`), folders (`0x210c`), c
 finished sessions instead, so nested groups, gain on a group and MIDI groups have not been seen in a real file. The comments in `src/ptx.ts` say what each holds. Do the same for anything new.
 Never put someone's session in this repository: `tests/build-ptx.ts` builds the ones the tests need.
 
+Plugin settings: a plugin's `0x1038` block holds AAX chunks, each with a header of 56 bytes (its size, version, maker,
+product, plugin and chunk codes, then a name). Many makers' AUs save the same data in their own state: FabFilter's
+`FFBS`, iZotope's compressed JSON, Waves' XML. But `set_inserts` and the preset commands take a plugin's state only as
+raw bytes, which an Add On cannot send (LUNA 3.1.4), so `src/plugins.ts` sets the controls instead. That is right only
+when the controls cover every setting. iZotope's do not: Ozone 12 Maximizer has none for its dither.
+
 To look at the panel in a browser, leave `vendor/luna.global.js` out of the page and define a `Luna` object of your
 own. `Luna.connect` cannot be replaced, and connects to the LUNA that is running.

@@ -37,9 +37,9 @@ Run LUNA at the session's sample rate. LUNA 3.1.4 can crash while it converts ma
 
 ## Plugin settings
 
-Every plugin saves its settings in its own way, so support is added one plugin at a time, after checking in LUNA that every setting arrives. The panel marks the ones that work: **settings are copied**.
+Every maker's plugins save their settings in their own way, so support is added one maker at a time. The panel marks the plugins it works for: **settings are copied**. The importer then checks that LUNA took every setting, and tells you if not.
 
-- **So far:** FabFilter Pro-C 2, Pro-DS, Pro-L 2 and Pro-Q 3. You need the same plugin in LUNA, not a newer one such as Pro-Q 4. They are on or bypassed as in Pro Tools.
+- **So far:** FabFilter. Tried with Pro-C 2, Pro-DS, Pro-L 2, Pro-Q 3 and Pro-Q 4 from Pro Tools sessions; the others should work too. You need the same version in LUNA: Pro-Q 3 settings do not go into Pro-Q 4. They are on or bypassed as in Pro Tools.
 - **All others** load at their defaults. Effects start bypassed, so they don't change the sound until you set them; instruments start on.
 
 Is one you use missing? Open an issue with its name.

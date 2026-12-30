@@ -93,6 +93,8 @@ export interface Insert {
   /** The four-letter code of its maker, such as FabF. */
   maker?: string;
   /** Left out for one that is on. A plugin can be both; then it is inactive. */
+  /** The plugin's own four-letter code, which its AU version can have too. */
+  product?: string;
   state?: 'bypassed' | 'inactive';
   /** The values of its controls in the plugin's own order, when it saves them as a plain list. */
   settings?: number[];
@@ -818,8 +820,9 @@ function readPlugins(r: Reader, blocks: readonly Block[], tracks: ReadonlyMap<st
   // With one missing, every number after it would name the wrong plugin.
   const known = list && r.u32(list.at + 2) === listed.length ? listed.map((b) => {
     const { text, end } = r.string(b.at + 3);
-    // The code is stored backwards.
-    return { name: text || undefined, maker: String.fromCharCode(...[3, 2, 1, 0].map((i) => r.u8(end + i))) };
+    // The codes are stored backwards.
+    const code = (at: number): string => String.fromCharCode(...[3, 2, 1, 0].map((i) => r.u8(at + i)));
+    return { name: text || undefined, maker: code(end), product: code(end + 4) };
   }) : [];
   const plugins = new Map<string, Insert[]>();
   for (const strip of ofType(blocks, 0x2624).flatMap((b) => b.children)) {
@@ -831,12 +834,12 @@ function readPlugins(r: Reader, blocks: readonly Block[], tracks: ReadonlyMap<st
       if (!plugin) return [];
       const state = ofType(plugin.children, 0x2615)[0];
       const before = ofType(state?.children ?? [], 0x2626)[0];
-      const { name, maker } = (before && known[r.u16(before.at + before.size)]) ?? {};
+      const { name, maker, product } = (before && known[r.u16(before.at + before.size)]) ?? {};
       const settings = ofType(ofType(state?.children ?? [], 0x2613)[0]?.children ?? [], 0x1038)[0];
       const inactive = settings && r.u8(settings.at + settings.size) === 0;
       const values = settings && readSettings(r, settings);
       const bypassed = state && r.u8(state.at + state.size) === 1;
-      return [{ slot: String.fromCharCode(65 + i), name, ...(name && maker ? { maker } : {}), ...(inactive ? { state: 'inactive' as const } : bypassed ? { state: 'bypassed' as const } : {}), ...(values ? { settings: values } : {}) }];
+      return [{ slot: String.fromCharCode(65 + i), name, ...(name && maker ? { maker, product } : {}), ...(inactive ? { state: 'inactive' as const } : bypassed ? { state: 'bypassed' as const } : {}), ...(values ? { settings: values } : {}) }];
     });
     if (inserts.length) plugins.set(track.name, inserts);
   }

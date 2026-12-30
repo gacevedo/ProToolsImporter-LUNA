@@ -100,9 +100,9 @@ describe('reading a session', () => {
     const plugins = { Kick: ['', 'EQ3 7-Band', 'Lo-Fi'], Verb: ['Reverb One'], Master: ['', '', '', '', '', '', '', '', '', 'Maxim'], Keys: [] };
     const read = (f: Partial<Fixture>) => parsePtx(buildPtx({ ...SESSION, plugins, ...f })).plugins;
     const expected = [
-      ['Kick', [{ slot: 'B', name: 'EQ3 7-Band', maker: 'FabF' }, { slot: 'C', name: 'Lo-Fi', maker: 'FabF' }]],
-      ['Verb', [{ slot: 'A', name: 'Reverb One', maker: 'FabF' }]],
-      ['Master', [{ slot: 'J', name: 'Maxim', maker: 'FabF' }]],
+      ['Kick', [{ slot: 'B', name: 'EQ3 7-Band', maker: 'FabF', product: 'AAAA' }, { slot: 'C', name: 'Lo-Fi', maker: 'FabF', product: 'AAAA' }]],
+      ['Verb', [{ slot: 'A', name: 'Reverb One', maker: 'FabF', product: 'AAAA' }]],
+      ['Master', [{ slot: 'J', name: 'Maxim', maker: 'FabF', product: 'AAAA' }]],
     ];
     expect([...read({})]).toEqual(expected);
     expect([...read({ multiMono: ['Lo-Fi'] })]).toEqual(expected);
@@ -620,16 +620,17 @@ describe('importing into LUNA', () => {
   it('gives a plugin its settings, and bypasses it only if Pro Tools does', async () => {
     const id = 'com.FabF.au.aumf_FPSr';
     const values = [1, 0.25, 4, 1, 0.3, 0, 15, 1, 0, 0, 0.45, 1, 0, 0, 1, 0, 0, 0, 0, 0];
-    const names = [...settingsFor({ slot: 'A', name: 'FabFilter Pro-DS', settings: values }, id)!.keys()];
     const whole = (i: number) => [0, 3, 5, 7, 8, 9, 12, 13, 14, 19].includes(i);
     const saved = (change: Record<number, number> = {}) => ({ 'FabFilter Pro-DS': values.map((v, i) => (whole(i) ? (change[i] ?? v) : { d: change[i] ?? v })) });
     const choice: Choice = { key: id, name: 'Pro-DS', manufacturer: 'FabFilter', mono: id, stereo: id, instrument: false };
-    /** What the plugin on Kick ends up with; `there` is the names of its controls in LUNA. */
-    const run = async (fixture: Partial<Fixture>, there = names, on = 'Kick', stuck?: number) => {
+    /** What the plugin on Kick ends up with; `there` is how many controls it has in LUNA. */
+    const run = async (fixture: Partial<Fixture>, there = 20, on = 'Kick', stuck?: number) => {
       const { engine, target, folder, options } = await connected();
       engine.addPlugin(id, { name: 'Pro-DS' });
-      const inner = engine as unknown as { addControl(path: string, type: string, options: object): void; ignoresBareWhole(path: string, data: unknown): boolean };
+      const inner = engine as unknown as { addControl(path: string, type: string, options: object): void; setValue(path: string, name: string, value: unknown): void; ignoresBareWhole(path: string, data: unknown): boolean };
       // Unlike the mock, LUNA says yes to a bare whole number for a switch or a menu, and does nothing.
+      const set = inner.setValue.bind(engine);
+      inner.setValue = (path, name, value) => set(path, name, name === 'bypass_control' && value === 'bypass' ? '19' : value);
       const refuses = inner.ignoresBareWhole.bind(engine);
       inner.ignoresBareWhole = (path, data) => {
         const control = /\/effects\/[^/]+\/controls\/(\d+)\/real_value$/.exec(path)?.[1];
@@ -640,22 +641,17 @@ describe('importing into LUNA', () => {
         add(path, type, o);
         const effect = /^(.*\/effects\/effect_\d)\/controls\/bypass$/.exec(path)?.[1];
         if (!effect) return;
-        engine.setValue(path, 'name', 'Bypass');
-        for (const [i, name] of there.entries()) {
-          if (name === 'Bypass') continue;
+        for (let i = 0; i < there; i++) {
           add(`${effect}/controls/${i}`, 'parameter', { discrete: whole(i), value: i === 9 ? -1 : 0, real: i === 9 ? -1 : 0, str: '', automatable: true });
-          for (const [key, value] of Object.entries({ name, initialized: true, num_steps: i === 14 ? 3 : 2 })) engine.setValue(`${effect}/controls/${i}`, key, value);
+          for (const [key, value] of Object.entries({ name: `Control ${i}`, initialized: true, num_steps: i === 14 ? 3 : 2 })) engine.setValue(`${effect}/controls/${i}`, key, value);
         }
       };
-      const session = parsePtx(buildPtx({ ...SESSION, plugins: { Kick: ['FabFilter Pro-DS'] }, pluginSettings: saved(), ...fixture }));
+      const session = parsePtx(buildPtx({ ...SESSION, plugins: { Kick: ['FabFilter Pro-DS'] }, pluginProduct: 'FPSr', pluginSettings: saved(), ...fixture }));
       const result = await importInto(target, { session, tracks: arrange(session).tracks, midi: [], folder, inserts: new Map([['FabFilter Pro-DS', choice]]) }, options);
       await engine.settled();
       const effect = target.channelsInOrder.find((c) => c.name.value === on)!.effects.byId('effect_0')!;
       // From the engine: a control here shows what was set even when LUNA ignored it.
-      const got = names.slice(0, 19).map((name) => {
-        const control = effect.params.find((c) => c.name.value === name);
-        return control && Number(engine.value(control.path, 'real_value'));
-      });
+      const got = values.slice(0, 19).map((_, i) => Number(engine.value(effect.controls.byId(String(i))!.path, 'real_value')));
       return { result, bypassed: effect.bypassed.value === true, got };
     };
     const good = await run({});
@@ -668,15 +664,15 @@ describe('importing into LUNA', () => {
     expect((await run({ pluginSettings: saved({ 19: 1 }) })).bypassed).toBe(true);
     // On the separate channels of a surround track: its settings, but bypassed.
     const lanes = ['L', 'C', 'R'].map((s) => ({ name: 'Kick', clips: [clip(`Kick.${s}`, 0)] }));
-    const split = await run({ lanes, mix: [] }, names, 'Kick C');
+    const split = await run({ lanes, mix: [] }, 20, 'Kick C');
     expect(split.result).toMatchObject({ plugins: 3, copied: 3, problems: ['Bypassed on the separate channels of surround tracks, where they would not sound as in Pro Tools: FabFilter Pro-DS'] });
     expect([split.bypassed, split.got[1]]).toEqual([true, 0.25]);
     // LUNA leaves one setting as it was: bypassed, and say which.
-    const stuck = await run({}, names, 'Kick', 3);
-    expect(stuck.result).toMatchObject({ plugins: 1, copied: 0, problems: ['Pro-DS on Kick is bypassed, because LUNA did not take all its settings: Band Processing'] });
+    const stuck = await run({}, 20, 'Kick', 3);
+    expect(stuck.result).toMatchObject({ plugins: 1, copied: 0, problems: ['Pro-DS on Kick is bypassed, because LUNA did not take all its settings: Control 3'] });
     expect(stuck.bypassed).toBe(true);
     // Another version, or a value it cannot have: its defaults, bypassed, and say so.
-    for (const other of [await run({}, names.with(2, 'Reach')), await run({ pluginSettings: saved({ 14: 7 }) })]) {
+    for (const other of [await run({}, 21), await run({ pluginSettings: saved({ 14: 7 }) })]) {
       expect(other.result).toMatchObject({ plugins: 1, copied: 0, problems: ['Pro-DS on Kick is at its default settings, because LUNA has another version of it.'] });
       expect(other.bypassed).toBe(true);
       expect(other.got[0]).toBe(0);
@@ -848,14 +844,14 @@ describe('finding plugins in LUNA', () => {
     expect(find('Lo-Fi', 'Digi')).toEqual([undefined, []]);
   });
 
-  it('copies settings only for plugins known to have the same controls', () => {
+  it('copies settings only into the same FabFilter plugin', () => {
     const settings = Array.from({ length: 20 }, (_, i) => i);
-    const deEsser = { slot: 'A', name: 'FabFilter Pro-DS', settings };
-    expect([...settingsFor(deEsser, 'com.FabF.au.aumf_FPSr')!].slice(0, 3)).toEqual([['Mode', 0], ['Threshold', 1], ['Range', 2]]);
+    const deEsser = { slot: 'A', name: 'FabFilter Pro-DS', maker: 'FabF', product: 'FPSr', settings };
+    expect(settingsFor(deEsser, 'com.FabF.au.aumf_FPSr')).toEqual({ values: settings, controls: 20 });
+    // LUNA has one more for this plugin.
+    expect(settingsFor({ ...deEsser, product: 'FL2p' }, 'com.FabF.au.aumf_FL2p')).toMatchObject({ controls: 21 });
     expect(settingsFor(deEsser, 'com.FabF.au.aumf_FL2p')).toBeUndefined();
-    expect(settingsFor({ ...deEsser, settings: settings.slice(1) }, 'com.FabF.au.aumf_FPSr')).toBeUndefined();
-    const eq = [...settingsFor({ slot: 'A', name: 'FabFilter Pro-Q 3', settings: Array.from({ length: 358 }, (_, i) => i) }, 'com.FabF.au.aumf_FQ3p')!];
-    expect([eq[2], eq[29], eq[318], eq[357]]).toEqual([['Band 1 Frequency', 2], ['Band 3 Gain', 29], ['Bypass', 318], ['Band 24 External Side Chain', 357]]);
-    expect(settingsFor({ ...deEsser, name: 'constructor' }, 'com.FabF.au.aumf_FPSr')).toBeUndefined();
+    expect(settingsFor({ ...deEsser, maker: 'Fake' }, 'com.FabF.au.aumf_FPSr')).toBeUndefined();
+    expect(settingsFor({ ...deEsser, settings: undefined }, 'com.FabF.au.aumf_FPSr')).toBeUndefined();
   });
 });

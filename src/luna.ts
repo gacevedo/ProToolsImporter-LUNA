@@ -135,17 +135,17 @@ export class Cancelled extends Error {}
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Wait until a loaded plugin has controls with all these names. LUNA adds them one by one; when no more come, it has other ones. */
-async function controlsAppear(effect: Luna.Effect, names: readonly string[]): Promise<void> {
+/** The numbered controls of a loaded plugin, once it has this many or no more come. LUNA adds them one by one. */
+async function numberedControls(effect: Luna.Effect, expected: number): Promise<Map<string, Luna.Control>> {
   await effect.controls.load();
-  let count = -1;
-  for (let quiet = 0; quiet < 20; quiet++) {
-    const there = new Set(effect.params.map((p) => p.name.value));
-    if (names.every((name) => there.has(name))) return;
-    if (there.size !== count) quiet = 0;
-    count = there.size;
+  let found = new Map<string, Luna.Control>();
+  for (let quiet = 0; quiet < (found.size === expected ? 2 : 20); quiet++) {
+    const now = new Map(effect.params.filter((p) => /^\d+$/.test(p.id)).map((p) => [p.id, p]));
+    if (now.size !== found.size) quiet = 0;
+    found = now;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+  return found;
 }
 
 /** The names of the controls that did not take their value. Asks LUNA, because a control here shows what was set even when LUNA ignored it. */
@@ -207,10 +207,10 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
     const { effect, pluginId, insert, split, what } = plan;
     const settings = settingsFor(insert, pluginId);
     if (!settings) continue;
-    await controlsAppear(effect, [...settings.keys()]);
+    const controls = await numberedControls(effect, settings.controls);
     const bypass = effect.bypassControl.value;
-    const values = [...settings].map(([name, value]) => ({ name, value, control: effect.params.find((p) => p.name.value === name) }));
-    const fits = values.every(({ control, value }) => {
+    const values = settings.values.map((value, i) => ({ value, control: controls.get(String(i)) }));
+    const fits = controls.size === settings.controls && values.every(({ control, value }) => {
       if (!control) return false;
       const steps = control.discrete.value ? control.numSteps.value : undefined;
       // Steps count from 0, or from -1 for a control whose default is that.

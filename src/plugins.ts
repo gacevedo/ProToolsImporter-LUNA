@@ -40,42 +40,21 @@ export function choicesFrom(rows: readonly Luna.PluginRow[], instruments: Readon
   });
 }
 
-/**
- * The plugins whose settings can be copied, by the name in Pro Tools: the id in LUNA, and the names of
- * the controls there in the order Pro Tools saves their values. Both use the same numbers. Add one
- * only after setting a real session's values in LUNA, reading them back over another connection (the one
- * that set them shows them even when LUNA ignored them), and looking at the plugin's window.
- */
-const BANDS = Array.from({ length: 24 }, (_, i) => `Band ${i + 1}`);
-const COPIED: Record<string, { id: string; controls: string[] }> = {
-  // Checked on LUNA 3.1.4 on 30 December 2026: Pro-L 2 2.2.6, Pro-DS, Pro-C 2 2.2.2 and Pro-Q 3 3.2.9.
-  'FabFilter Pro-L 2': {
-    id: 'com.FabF.au.aumf_FL2p',
-    controls: ['Gain', 'Style', 'Lookahead', 'Attack', 'Release', 'Channel Link Transients', 'Channel Link Release', 'Channel Link Center', 'Channel Link LFE', 'Oversampling', 'True Peak Limiting', 'Dithering', 'Noise Shaping', 'Filter DC Offset', 'Side Chain Triggering', 'Unity Gain', 'Audition Limiting', 'Bypass', 'Output Level', 'Lock Output', 'Receive Midi', 'Show Advanced', 'True Peak Metering', 'Display Mode', 'Meter Scale', 'Loudness Time Scale', 'Loudness Meter Scale', 'Loudness Meter Origin', 'Loudness Meter Target', 'Loudness Integrated Peak Time Scale', 'Loudness Recording'],
-  },
-  'FabFilter Pro-DS': {
-    id: 'com.FabF.au.aumf_FPSr',
-    controls: ['Mode', 'Threshold', 'Range', 'Band Processing', 'Stereo Link', 'Stereo Link Mode', 'Lookahead', 'Lookahead Enabled', 'Audition Triggering', 'Side Chain Input Signal', 'High-Pass Frequency', 'Low-Pass Frequency', 'Audition Side Chain', 'Midi State', 'Oversampling', 'Input Level', 'Input Pan', 'Output Level', 'Output Pan', 'Bypass'],
-  },
-  'FabFilter Pro-C 2': {
-    id: 'com.FabF.au.aumf_FC2p',
-    controls: ['Style', 'Threshold', 'Ratio', 'Knee', 'Range', 'Attack', 'Release', 'Auto Release', 'Lookahead', 'Hold', 'Wet Gain', 'Wet Pan', 'Dry Gain', 'Dry Pan', 'Auto Gain', 'Side Chain Expert Mode', 'Side Chain Input', 'Side Chain Level', 'Stereo Link', 'Stereo Link Mode', 'Side Chain Low Enabled', 'Side Chain Low Frequency', 'Side Chain Low Slope', 'Side Chain Mid Auto', 'Side Chain Mid Enabled', 'Side Chain Mid Frequency', 'Side Chain Mid Gain', 'Side Chain Mid Q', 'Side Chain Mid Shape', 'Side Chain High Enabled', 'Side Chain High Frequency', 'Side Chain High Slope', 'Audition Side Chain', 'Audition Triggering', 'Mix', 'Input Level', 'Input Pan', 'Output Level', 'Output Pan', 'Bypass', 'Oversampling', 'Lookahead Enabled', 'Midi State', 'Meter Scale', 'Display Enabled', 'Knee Display Enabled'],
-  },
-  'FabFilter Pro-Q 3': {
-    id: 'com.FabF.au.aumf_FQ3p',
-    controls: [
-      ...BANDS.flatMap((band) => ['Used', 'Enabled', 'Frequency', 'Gain', 'Dynamic Range', 'Dynamics Enabled', 'Threshold', 'Q', 'Shape', 'Slope', 'Stereo Placement', 'Speakers', 'Solo'].map((control) => `${band} ${control}`)),
-      'Processing Mode', 'Processing Resolution', 'Gain Scale', 'Output Level', 'Output Pan', 'Output Pan Mode', 'Bypass', 'Output Invert Phase', 'Auto Gain', 'Analyzer Show Pre-Processing', 'Analyzer Show Post-Processing', 'Analyzer External Spectrum', 'Analyzer Range', 'Analyzer Resolution', 'Analyzer Speed', 'Analyzer Tilt', 'Analyzer Freeze', 'Analyzer Show Collisions', 'Spectrum Grab', 'Display Range', 'Receive Midi', 'Solo Gain',
-      ...BANDS.map((band) => `${band} External Side Chain`),
-    ],
-  },
-};
+/** How many controls LUNA has after the last one Pro Tools saves, for the plugins where that is not none. */
+const EXTRA: Record<string, number> = { FL2p: 1 };
 
-/** The value for each control of the LUNA plugin, by the control's name, or undefined when they cannot be copied. */
-export function settingsFor({ name, settings }: Insert, pluginId: string): Map<string, number> | undefined {
-  const known = name === undefined || !Object.hasOwn(COPIED, name) ? undefined : COPIED[name];
-  if (!settings || known?.id !== pluginId || settings.length !== known.controls.length) return undefined;
-  return new Map(known.controls.map((control, i) => [control, settings[i]!]));
+/**
+ * The values to set in the LUNA plugin, or undefined when they cannot be copied: the first for its control
+ * "0", and so on, out of `controls`. Only for FabFilter's AUs, which use the same numbers as in Pro Tools
+ * and number their controls in the order they save them. Checked on 30 December 2026, by setting every
+ * control to a random value and reading what the AU saves: Pro-C 2, Pro-C 3, Pro-DS, Pro-L 2, Pro-MB,
+ * Pro-Q 3, Pro-Q 4, Pro-R 2 and Timeless 3. Pro-C 2, Pro-DS, Pro-L 2, Pro-Q 3 and Pro-Q 4 also with
+ * settings from Pro Tools, in LUNA, read back over another connection: the one that set them shows
+ * them even when LUNA ignored them.
+ */
+export function settingsFor({ maker, product, settings }: Insert, pluginId: string): { values: readonly number[]; controls: number } | undefined {
+  if (!settings || !product || maker !== 'FabF' || !/^com\.FabF\.au\.\w{4}_/.test(pluginId) || !pluginId.endsWith(`_${product}`)) return undefined;
+  return { values: settings, controls: settings.length + (EXTRA[product] ?? 0) };
 }
 
 const plain = (name: string): string => name.toLowerCase().replace(/\s+/g, ' ').trim();

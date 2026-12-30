@@ -71,6 +71,8 @@ export interface Fixture {
   pluginStates?: Record<string, 'bypassed' | 'inactive'>;
   /** The values a plugin saves, by its name: decimals and whole numbers. */
   pluginSettings?: Record<string, ({ d: number } | number)[]>;
+  /** The four-letter code of every plugin. */
+  pluginProduct?: string;
   /** Save the values as Pro-Q 3 does. */
   settingsAsFloats?: boolean;
   /** Plugins that run once for each channel, which Pro Tools stores inside one more block. */
@@ -145,7 +147,7 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     return block(0x261c, block(0x2619, text(`${name}.dup1`), [1, 0], uid(name), zeros(8)), rack ?? [], mixer ?? [], block(0x200b, block(0x200a, look)));
   };
   const body = bytes(
-    block(0x1018, le(pluginList.length + (f.pluginsMissing ?? 0), 4), ...pluginList.map((p) => block(0x1017, [3], f.pluginsDamaged ? le(0x7fffffff, 4) : text(p), 'FbaFAAAABBBB'))),
+    block(0x1018, le(pluginList.length + (f.pluginsMissing ?? 0), 4), ...pluginList.map((p) => block(0x1017, [3], f.pluginsDamaged ? le(0x7fffffff, 4) : text(p), 'FbaF', [...(f.pluginProduct ?? 'AAAA')].reverse().join(''), 'BBBB'))),
     block(0x2624, ...names.map(strip)),
     block(0x210c, le(folders.length, 4), ...folders.map((x) => bytes(uid(x.name), le(x.contents.length, 4), ...x.contents.map(uid)))),
     block(0x2030, zeros(4), ...(f.markers ?? []).map((m) => block(0x2077, [1, 0, 1, m.view ? 8 : 9, 0, 0], text(m.name), le(m.at, 7), [m.inSamples ? 0 : 0x40], zeros(40)))),
