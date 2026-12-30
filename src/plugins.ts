@@ -43,16 +43,30 @@ export function choicesFrom(rows: readonly Luna.PluginRow[], instruments: Readon
 /** How many controls LUNA has after the last one Pro Tools saves, for the plugins where that is not none. */
 const EXTRA: Record<string, number> = { FL2p: 1 };
 
+export interface Settings {
+  values: readonly number[];
+  controls: number;
+  /** What the controls must be called. With names, the values are from 0 to 1. */
+  names?: readonly string[];
+}
+
+/**
+ * Whether this is the same UAD-2 plugin. LUNA has these as VSTs, whose ids end in the code that Pro Tools saves
+ * too. "VSTw" is what their AAX versions give as the maker. Their controls have the same names and order in both.
+ */
+const isUad = ({ maker, product }: Pick<Insert, 'maker' | 'product'>, pluginId: string): boolean => maker === 'VSTw' && !!product && pluginId === `com.universal_audio_inc.vst.${product}`;
+
 /**
  * The values to set in the LUNA plugin, or undefined when they cannot be copied: the first for its control
- * "0", and so on, out of `controls`. Only for FabFilter's AUs, which use the same numbers as in Pro Tools
+ * "0", and so on, out of `controls`. For UAD-2 plugins, and FabFilter's AUs, which use the same numbers as in Pro Tools
  * and number their controls in the order they save them. Checked on 30 December 2026, by setting every
  * control to a random value and reading what the AU saves: Pro-C 2, Pro-C 3, Pro-DS, Pro-L 2, Pro-MB,
  * Pro-Q 3, Pro-Q 4, Pro-R 2 and Timeless 3. Pro-C 2, Pro-DS, Pro-L 2, Pro-Q 3 and Pro-Q 4 also with
  * settings from Pro Tools, in LUNA, read back over another connection: the one that set them shows
  * them even when LUNA ignored them.
  */
-export function settingsFor({ maker, product, settings }: Insert, pluginId: string): { values: readonly number[]; controls: number } | undefined {
+export function settingsFor({ maker, product, settings, settingNames }: Insert, pluginId: string): Settings | undefined {
+  if (settings && settingNames && isUad({ maker, product }, pluginId)) return { values: settings, controls: settings.length, names: settingNames };
   if (!settings || !product || maker !== 'FabF' || !/^com\.FabF\.au\.\w{4}_/.test(pluginId) || !pluginId.endsWith(`_${product}`)) return undefined;
   return { values: settings, controls: settings.length + (EXTRA[product] ?? 0) };
 }
@@ -64,7 +78,7 @@ const withoutVersion = (name: string): string => name.replace(/ v?\d+$/, '');
  * Find a Pro Tools plugin among LUNA's. The same name is not enough: Avid and UA both make a Pultec
  * EQP-1A. An AU's id has its maker's four-letter code, which the session has too.
  */
-export function matchPlugin({ name, maker }: Insert, choices: readonly Choice[]): Matches {
+export function matchPlugin({ name, maker, product }: Insert, choices: readonly Choice[]): Matches {
   if (!name) return { exact: undefined, similar: [] };
   const sameMaker = (c: Choice): boolean => !!maker && c.mono.startsWith(`com.${maker}.au.`);
   // Pro Tools has "FabFilter Pro-L 2" where LUNA has "Pro-L 2".
@@ -72,7 +86,7 @@ export function matchPlugin({ name, maker }: Insert, choices: readonly Choice[])
     const start = `${plain(c.manufacturer)} `;
     return plain(name).startsWith(start) ? plain(name).slice(start.length) : plain(name);
   };
-  const exact = choices.find((c) => sameMaker(c) && plain(c.name) === theirs(c));
+  const exact = choices.find((c) => isUad({ maker, product }, c.mono)) ?? choices.find((c) => sameMaker(c) && plain(c.name) === theirs(c));
   const versions = choices.filter((c) => c !== exact && sameMaker(c) && withoutVersion(plain(c.name)) === withoutVersion(theirs(c)));
   const named = choices.filter((c) => c !== exact && !versions.includes(c) && ` ${plain(c.name)} `.includes(` ${plain(name)} `));
   return { exact, similar: [...versions, ...named] };

@@ -148,15 +148,22 @@ async function numberedControls(effect: Luna.Effect, expected: number): Promise<
   return found;
 }
 
+/** A value for a control: from 0 to 1, or in the control's own units. */
+interface Setting {
+  control: Luna.Control;
+  value: number;
+  normalized: boolean;
+}
+
 /** The names of the controls that did not take their value. Asks LUNA, because a control here shows what was set even when LUNA ignored it. */
-async function notSet(values: readonly { control: Luna.Control; value: number }[]): Promise<string[]> {
+async function notSet(values: readonly Setting[]): Promise<string[]> {
   let left = [...values];
   for (let tries = 0; left.length && tries < 20; tries++) {
     if (tries) await new Promise((resolve) => setTimeout(resolve, 100));
-    const wrong = await Promise.all(left.map(async ({ control, value }) => {
-      const node = (await control.client.raw.get(control.path)) as { properties?: { real_value?: { value?: unknown } } } | null;
-      const now = node?.properties?.real_value?.value;
-      return now === undefined || now === null || !(Math.abs(Number(now) - value) < 1e-4);
+    const wrong = await Promise.all(left.map(async ({ control, value, normalized }) => {
+      const node = (await control.client.raw.get(control.path)) as { properties?: Record<string, { value?: unknown } | undefined> } | null;
+      const now = node?.properties?.[normalized ? 'normalized_value' : 'real_value']?.value;
+      return now === undefined || now === null || !(Math.abs(Number(now) - value) < (normalized ? 1e-3 : 1e-4));
     }));
     left = left.filter((_, i) => wrong[i]);
   }
@@ -202,7 +209,7 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
 
   const off = new Set(loaded.filter((p) => !p.instrument)); // at its defaults an effect can change the sound
   const heldBack = new Set<Insert>();
-  const configured: { plan: (typeof loaded)[number]; values: { control: Luna.Control; value: number }[] }[] = [];
+  const configured: { plan: (typeof loaded)[number]; values: Setting[] }[] = [];
   for (const plan of loaded) {
     const { effect, pluginId, insert, split, what } = plan;
     const settings = settingsFor(insert, pluginId);
@@ -210,8 +217,10 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
     const controls = await numberedControls(effect, settings.controls);
     const bypass = effect.bypassControl.value;
     const values = settings.values.map((value, i) => ({ value, control: controls.get(String(i)) }));
-    const fits = controls.size === settings.controls && values.every(({ control, value }) => {
+    const { names } = settings;
+    const fits = controls.size === settings.controls && values.every(({ control, value }, i) => {
       if (!control) return false;
+      if (names) return control.name.value === names[i] && value >= 0 && value <= 1;
       const steps = control.discrete.value ? control.numSteps.value : undefined;
       // Steps count from 0, or from -1 for a control whose default is that.
       const first = Math.min(0, Number(control.real.value));
@@ -221,17 +230,19 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
       problems.push(`${what} is at its default settings, because LUNA has another version of it.`);
       continue;
     }
-    const isBypassed = values.some(({ control, value }) => control!.id === bypass && value === 1);
+    // A UAD-2 plugin has no bypass among its settings, but a power switch, which is one like the others.
+    const isBypass = (control: Luna.Control): boolean => !names && control.id === bypass;
+    const isBypassed = values.some(({ control, value }) => isBypass(control!) && value === 1);
     // One that worked on all channels of a surround track together does something else on each of them.
     if (split && !insert.state && !isBypassed) heldBack.add(insert);
     else if (!insert.state && !isBypassed) off.delete(plan);
-    configured.push({ plan, values: values.flatMap(({ control, value }) => (control!.id === bypass || control!.real.value === value ? [] : [{ control: control!, value }])) });
+    configured.push({ plan, values: values.flatMap(({ control, value }) => (isBypass(control!) || (names ? control!.normalized : control!.real).value === value ? [] : [{ control: control!, value, normalized: !!names }])) });
   }
   let copied = configured.length;
   if (configured.some((c) => c.values.length)) {
     await target.transaction('Set Pro Tools plugin settings', async () => {
       // LUNA ignores a whole number sent to a switch or a menu, but takes it as a decimal.
-      for (const { control, value } of configured.flatMap((c) => c.values)) await control.real.set(Luna.float(value) as unknown as number);
+      for (const { control, value, normalized } of configured.flatMap((c) => c.values)) await (normalized ? control.normalized : control.real).set(Luna.float(value) as unknown as number);
     });
     for (const { plan, values } of configured) {
       const wrong = await notSet(values);

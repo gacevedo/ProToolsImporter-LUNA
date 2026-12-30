@@ -38,7 +38,8 @@ Plugin settings: a plugin's `0x1038` block holds AAX chunks, each with a header 
 product, plugin and chunk codes, then a name). Many makers' AUs save the same data in their own state: FabFilter's
 `FFBS`, iZotope's compressed JSON, Waves' XML. But `set_inserts` and the preset commands take a plugin's state only as
 raw bytes, which an Add On cannot send (LUNA 3.1.4), so `src/plugins.ts` sets the controls instead. That is right only
-when the controls cover every setting. iZotope's do not: Ozone 12 Maximizer has none for its dither.
+when the controls cover every setting. UAD-2 plugins name each one (`d_3: Attack`), as a value from 0 to 1, in the
+order of the VST that LUNA loads, whose id ends in the same product code. iZotope's controls do not cover every setting: Ozone 12 Maximizer has none for its dither.
 
 To look at the panel in a browser, leave `vendor/luna.global.js` out of the page and define a `Luna` object of your
 own. `Luna.connect` cannot be replaced, and connects to the LUNA that is running.

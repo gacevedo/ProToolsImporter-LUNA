@@ -103,12 +103,14 @@ export interface Insert {
   name: string | undefined;
   /** The four-letter code of its maker, such as FabF. */
   maker?: string;
-  /** Left out for one that is on. A plugin can be both; then it is inactive. */
-  /** The plugin's own four-letter code, which its AU version can have too. */
+  /** The plugin's own four-letter code, which its AU or VST version can have too. */
   product?: string;
+  /** Left out for one that is on. A plugin can be both; then it is inactive. */
   state?: 'bypassed' | 'inactive';
   /** The values of its controls in the plugin's own order, when it saves them as a plain list. */
   settings?: number[];
+  /** The name of each of those, for the plugins that save them. */
+  settingNames?: string[];
 }
 
 /** A bus or a hardware output. Whatever plays into it and whatever receives it name the same one. */
@@ -872,10 +874,10 @@ function trackOf(r: Reader, strip: Block, tracks: ReadonlyMap<string, NamedTrack
 /**
  * The values in a plugin's 0x1038 block, when it saves them as Avid's own plugins and some of
  * FabFilter's do: after "Complete Controls State", d_ and a double or l_ and a whole number for each
- * control, always big-endian. Those that name each control are not read yet. Pro-Q 3 has FabFilter's
- * own list: "FFBS", 1, how many values, and each as a float, all little-endian.
+ * control, always big-endian. Universal Audio's have a number and a name after the d_, as in "d_3: Attack";
+ * with those, zeros fill the text up to 4 bytes. Pro-Q 3 has FabFilter's own list: "FFBS", 1, how many values, and each as a float, all little-endian.
  */
-function readSettings(r: Reader, block: Block): number[] | undefined {
+function readSettings(r: Reader, block: Block): { values: number[]; names?: string[] } | undefined {
   const data = r.data.subarray(block.at, block.at + block.size);
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const title = 'Complete Controls State';
@@ -885,7 +887,7 @@ function readSettings(r: Reader, block: Block): number[] | undefined {
     const count = list + 12 <= data.length && view.getUint32(list + 4, true) === 1 ? view.getUint32(list + 8, true) : 0;
     if (!count || list + 12 + count * 4 > data.length) return undefined;
     const values = Array.from({ length: count }, (_, i) => view.getFloat32(list + 12 + i * 4, true));
-    return values.every(Number.isFinite) ? values : undefined;
+    return values.every(Number.isFinite) ? { values } : undefined;
   }
   const found = find(title);
   if (found < 0) return undefined;
@@ -894,12 +896,22 @@ function readSettings(r: Reader, block: Block): number[] | undefined {
   const latest = at + 32;
   while (at < latest && !widthAt(at)) at++;
   const values: number[] = [];
+  const names: string[] = [];
   for (let width = widthAt(at); width; width = widthAt(at)) {
-    if (data[at + 2] !== 0 || at + 4 + width > data.length) return undefined;
-    values.push(width === 8 ? view.getFloat64(at + 4) : view.getInt32(at + 4));
-    at += 4 + width;
+    const length = data.subarray(at, at + 128).indexOf(0);
+    const from = at + Math.floor(length / 4) * 4 + 4;
+    if (length < 0 || from + width > data.length) return undefined;
+    const label = String.fromCharCode(...data.subarray(at + 2, at + length));
+    if (label) {
+      const [, number, name] = /^(\d+): (.+)$/.exec(label) ?? [];
+      if (!name || Number(number) !== values.length) return undefined;
+      names.push(name);
+    }
+    values.push(width === 8 ? view.getFloat64(from) : view.getInt32(from));
+    at = from + width;
   }
-  return values.length && values.every(Number.isFinite) ? values : undefined;
+  if (!values.length || !values.every(Number.isFinite) || (names.length && names.length !== values.length)) return undefined;
+  return names.length ? { values, names } : { values };
 }
 
 /**
@@ -934,7 +946,7 @@ function readPlugins(r: Reader, blocks: readonly Block[], tracks: ReadonlyMap<st
       const inactive = settings && r.u8(settings.at + settings.size) === 0;
       const values = settings && readSettings(r, settings);
       const bypassed = state && r.u8(state.at + state.size) === 1;
-      return [{ slot: String.fromCharCode(65 + i), name, ...(name && maker ? { maker, product } : {}), ...(inactive ? { state: 'inactive' as const } : bypassed ? { state: 'bypassed' as const } : {}), ...(values ? { settings: values } : {}) }];
+      return [{ slot: String.fromCharCode(65 + i), name, ...(name && maker ? { maker, product } : {}), ...(inactive ? { state: 'inactive' as const } : bypassed ? { state: 'bypassed' as const } : {}), ...(values ? { settings: values.values, ...(values.names ? { settingNames: values.names } : {}) } : {}) }];
     });
     if (inserts.length) plugins.set(track.name, inserts);
   }

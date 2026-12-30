@@ -7,6 +7,8 @@ const block = (type: number, ...body: (number[] | string)[]): number[] => {
   const data = bytes(le(type, 2), ...body);
   return bytes(0x5a, le(1, 2), le(data.length, 4), data);
 };
+/** Text that ends in one to four zeros, to a whole number of 4 bytes. */
+const padded = (s: string): number[] => bytes(s, zeros(4 - (s.length % 4)));
 const ZERO = 1e12;
 
 /** A value, or values from beats on. */
@@ -72,7 +74,9 @@ export interface Fixture {
   /** Those not simply on, by plugin name. */
   pluginStates?: Record<string, 'bypassed' | 'inactive'>;
   /** The values a plugin saves, by its name: decimals and whole numbers. */
-  pluginSettings?: Record<string, ({ d: number } | number)[]>;
+  pluginSettings?: Record<string, ({ d: number; name?: string } | number)[]>;
+  /** The four-letter code of every plugin's maker. */
+  pluginMaker?: string;
   /** The four-letter code of every plugin. */
   pluginProduct?: string;
   /** Save the values as Pro-Q 3 does. */
@@ -134,7 +138,7 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     const rack = f.plugins && block(0x2627, ...Array.from({ length: 11 }, (_, slot) => {
       const plugin = f.plugins![name]?.[slot];
       if (!plugin) return block(0x2625, block(0x2626));
-      const one = block(0x2616, block(0x2615, block(0x2626), le(pluginList.indexOf(plugin), 2), block(0x2613, [255, 255], block(0x1038, zeros(17), f.pluginSettings?.[plugin] ? f.settingsAsFloats ? bytes('FabFilter Plugin State', zeros(14), 'FFBS', le(1, 4), le(f.pluginSettings[plugin].length, 4), ...f.pluginSettings[plugin].map((v) => [...new Uint8Array(new Float32Array([typeof v === 'number' ? v : v.d]).buffer)]), 'FQ3p') : bytes('elckComplete Controls State', zeros(9), [1, 1, 1], ...f.pluginSettings[plugin].map((v) => (typeof v === 'number' ? bytes('l_', zeros(2), le(v, 4).reverse()) : bytes('d_', zeros(2), [...new Uint8Array(new Float64Array([v.d]).buffer)].reverse()))), zeros(8)) : []), [f.pluginStates?.[plugin] === 'inactive' ? 0 : 1, 0, 255, 255])), [f.pluginStates?.[plugin] === 'bypassed' ? 1 : 0], block(0x2614, zeros(4)));
+      const one = block(0x2616, block(0x2615, block(0x2626), le(pluginList.indexOf(plugin), 2), block(0x2613, [255, 255], block(0x1038, zeros(17), f.pluginSettings?.[plugin] ? f.settingsAsFloats ? bytes('FabFilter Plugin State', zeros(14), 'FFBS', le(1, 4), le(f.pluginSettings[plugin].length, 4), ...f.pluginSettings[plugin].map((v) => [...new Uint8Array(new Float32Array([typeof v === 'number' ? v : v.d]).buffer)]), 'FQ3p') : bytes('elckComplete Controls State', zeros(9), [1, 1, 1], ...f.pluginSettings[plugin].map((v, n) => (typeof v === 'number' ? bytes('l_', zeros(2), le(v, 4).reverse()) : bytes(padded(v.name ? `d_${n}: ${v.name}` : 'd_'), [...new Uint8Array(new Float64Array([v.d]).buffer)].reverse()))), zeros(8)) : []), [f.pluginStates?.[plugin] === 'inactive' ? 0 : 1, 0, 255, 255])), [f.pluginStates?.[plugin] === 'bypassed' ? 1 : 0], block(0x2614, zeros(4)));
       return f.multiMono?.includes(plugin) ? block(0x2617, one) : one;
     }));
     const route = f.routes?.[name];
@@ -150,7 +154,7 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     return block(0x261c, block(0x2619, text(`${name}.dup1`), [1, 0], uid(name), zeros(8)), rack ?? [], mixer ?? [], block(0x200b, block(0x200a, look)));
   };
   const body = bytes(
-    block(0x1018, le(pluginList.length + (f.pluginsMissing ?? 0), 4), ...pluginList.map((p) => block(0x1017, [3], f.pluginsDamaged ? le(0x7fffffff, 4) : text(p), 'FbaF', [...(f.pluginProduct ?? 'AAAA')].reverse().join(''), 'BBBB'))),
+    block(0x1018, le(pluginList.length + (f.pluginsMissing ?? 0), 4), ...pluginList.map((p) => block(0x1017, [3], f.pluginsDamaged ? le(0x7fffffff, 4) : text(p), [...(f.pluginMaker ?? 'FabF')].reverse().join(''), [...(f.pluginProduct ?? 'AAAA')].reverse().join(''), 'BBBB'))),
     block(0x2624, ...names.map(strip)),
     block(0x210c, le(folders.length, 4), ...folders.map((x) => bytes(uid(x.name), le(x.contents.length, 4), ...x.contents.map(uid)))),
     block(0x2030, zeros(4), ...(f.markers ?? []).map((m) => block(0x2077, [1, 0, 1, m.view ? 8 : 9, 0, 0], text(m.name), le(m.at, 7), [m.inSamples ? 0 : 0x40], zeros(40)))),

@@ -109,6 +109,9 @@ describe('reading a session', () => {
     expect(read({ pluginStates: { 'EQ3 7-Band': 'bypassed', 'Lo-Fi': 'inactive' } }).get('Kick')!.map((i) => i.state)).toEqual(['bypassed', 'inactive']);
     expect(read({ pluginSettings: { 'Lo-Fi': [{ d: -0.25 }, 3, { d: 15 }, -14] } }).get('Kick')!.map((i) => i.settings)).toEqual([undefined, [-0.25, 3, 15, -14]]);
     expect(read({ settingsAsFloats: true, pluginSettings: { 'Lo-Fi': [{ d: -0.25 }, 3, { d: 15 }, -14] } }).get('Kick')!.map((i) => i.settings)).toEqual([undefined, [-0.25, 3, 15, -14]]);
+    const named = [{ d: 0.25, name: 'Input' }, { d: 1, name: 'EQ In' }, { d: 0.5, name: 'Mix' }];
+    expect(read({ pluginSettings: { 'Lo-Fi': named } }).get('Kick')![1]).toMatchObject({ settings: [0.25, 1, 0.5], settingNames: ['Input', 'EQ In', 'Mix'] });
+    expect(read({ pluginSettings: { 'Lo-Fi': [named[0]!, 3] } }).get('Kick')![1]!.settings).toBeUndefined();
     // Better no name than a wrong one.
     expect(read({ pluginsMissing: 1 }).get('Verb')).toEqual([{ slot: 'A', name: undefined }]);
     expect(parsePtx(buildPtx(SESSION)).plugins.size).toBe(0);
@@ -742,6 +745,37 @@ describe('importing into LUNA', () => {
     }
   }, 20_000);
 
+  it('gives a UAD-2 plugin its settings by name', async () => {
+    const id = 'com.universal_audio_inc.vst.Z9AU';
+    const values = { Input: 0.38, Ratio: 0.2, Meter: 1, Power: 1 };
+    const pluginSettings = { 'UAD UA 1176AE': Object.entries(values).map(([name, d]) => ({ name, d })) };
+    const choice: Choice = { key: id, name: 'UAD UA 1176AE', manufacturer: 'universal_audio_inc', mono: id, stereo: id, instrument: false };
+    const run = async (names: string[], fixture: Partial<Fixture> = {}) => {
+      const { engine, target, folder, options } = await connected();
+      engine.addPlugin(id, { name: 'UAD UA 1176AE' });
+      const inner = engine as unknown as { addControl(path: string, type: string, options: object): void };
+      const add = inner.addControl.bind(engine);
+      inner.addControl = (path, type, o) => {
+        add(path, type, o);
+        const effect = /^(.*\/effects\/effect_\d)\/controls\/bypass$/.exec(path)?.[1];
+        if (effect) for (const [i, name] of names.entries()) {
+          add(`${effect}/controls/${i}`, 'parameter', { value: 0, real: 0, str: '', automatable: true });
+          for (const [key, value] of Object.entries({ name, initialized: true, normalized_value: 0 })) engine.setValue(`${effect}/controls/${i}`, key, value);
+        }
+      };
+      const session = parsePtx(buildPtx({ ...SESSION, plugins: { Kick: ['UAD UA 1176AE'] }, pluginMaker: 'VSTw', pluginProduct: 'Z9AU', pluginSettings, ...fixture }));
+      const result = await importInto(target, { session, tracks: arrange(session).tracks, midi: [], folder, inserts: new Map([['UAD UA 1176AE', choice]]) }, options);
+      await engine.settled();
+      const effect = target.channelsInOrder.find((c) => c.name.value === 'Kick')!.effects.byId('effect_0')!;
+      return { result, bypassed: effect.bypassed.value === true, got: names.map((_, i) => engine.value(effect.controls.byId(String(i))!.path, 'normalized_value')) };
+    };
+    const good = await run(Object.keys(values));
+    expect(good).toMatchObject({ result: { plugins: 1, copied: 1, problems: [] }, bypassed: false, got: Object.values(values) });
+    expect((await run(Object.keys(values), { pluginStates: { 'UAD UA 1176AE': 'bypassed' } })).bypassed).toBe(true);
+    // Controls in another order are another version.
+    expect(await run(['Ratio', 'Input', 'Meter', 'Power'])).toMatchObject({ result: { plugins: 1, copied: 0 }, bypassed: true, got: [0, 0, 0, 0] });
+  }, 20_000);
+
   it('makes folders inside folders, in the order Pro Tools shows them', async () => {
     const { engine, target, folder, options, tracks } = await connected();
     const order = ['Bass', 'Band', 'Drums', 'Kick', 'Verb', 'Empty', 'Keys'];
@@ -905,6 +939,14 @@ describe('finding plugins in LUNA', () => {
     expect(find('Pultec EQP-1A', 'BFD ')).toEqual([undefined, ['UAD Pultec EQP-1A']]);
     expect(find('Pro-L 2', 'Fake')).toEqual([undefined, ['Pro-L 2']]);
     expect(find('Lo-Fi', 'Digi')).toEqual([undefined, []]);
+  });
+
+  it('knows a UAD-2 plugin by its code', () => {
+    const pultec = { slot: 'A', name: 'UAD Pultec EQP-1A', maker: 'VSTw', product: 'NAAU', settings: [0.5], settingNames: ['Mix'] };
+    expect(matchPlugin(pultec, choices).exact?.name).toBe('UAD Pultec EQP-1A');
+    expect(settingsFor(pultec, 'com.universal_audio_inc.vst.NAAU')).toEqual({ values: [0.5], controls: 1, names: ['Mix'] });
+    expect(settingsFor(pultec, 'com.universal_audio_inc.vst.ZAAU')).toBeUndefined();
+    expect(matchPlugin({ ...pultec, maker: 'BFD ' }, choices).exact).toBeUndefined();
   });
 
   it('copies settings only into the same FabFilter plugin', () => {
