@@ -34,6 +34,8 @@ export interface AudioClip {
   fadeOut?: number;
   /** A crossfade into the next clip, which starts where this one ends. */
   crossfade?: Crossfade;
+  /** Whether the clip itself is muted, not its track. */
+  muted?: true;
 }
 
 export interface Crossfade {
@@ -56,9 +58,18 @@ export interface Note {
   velocity: number;
 }
 
+/** A controller's value from a beat on; without a number, the pitch bend, from -8192 to 8191. */
+export interface Control {
+  number?: number;
+  start: number;
+  value: number;
+}
+
 export interface MidiTrack {
   name: string;
   notes: Note[];
+  /** Left out when there are none. */
+  controls?: Control[];
 }
 
 /** A value from this position on; LUNA and Pro Tools draw a line to the next one. */
@@ -453,6 +464,9 @@ interface Group {
 /** What a placement on a lane refers to: 1 for a clip group, which has a list and indexes of its own. */
 const isGroup = (r: Reader, place: Block): boolean => place.size > 20 && r.u8(place.at + 20) === 1;
 
+/** Whether a clip or a clip group is muted where it is placed (worked out from Pro Tools 2026). */
+const isMuted = (r: Reader, place: Block): boolean => r.u8(place.at + 2) === 1;
+
 /**
  * Clip groups (worked out from sessions of 2022 and later). Each channel of a group is an entry in
  * 0x262c, laid out like a clip, that ends in the number of its set and of its lane in that set. A
@@ -574,8 +588,8 @@ function readLanes(r: Reader, blocks: readonly Block[], list: readonly AudioClip
         const spot = spotAt(place.at + 9, origin);
         if (isFade) edits.push({ fade: fades[index], at: spot?.samples ?? -1 });
         else if (!spot) found.lost++;
-        else if (isGroup(r, place)) clips.push(...ungroup(groups[index], spot, depth));
-        else if (list[index]) clips.push({ ...list[index], start: spot.samples });
+        else if (isGroup(r, place)) clips.push(...ungroup(groups[index], spot, depth).map((clip) => (isMuted(r, place) ? { ...clip, muted: true as const } : clip)));
+        else if (list[index]) clips.push({ ...list[index], start: spot.samples, ...(isMuted(r, place) ? { muted: true as const } : {}) });
         else found.lost++;
       }
     }
@@ -590,53 +604,134 @@ function readLanes(r: Reader, blocks: readonly Block[], list: readonly AudioClip
   return found;
 }
 
-function readMidi(r: Reader, blocks: readonly Block[]): { tracks: MidiTrack[]; groups: number } {
-  const chunks: Note[][] = [];
-  const marker = [...'MdNLB'].map((c) => c.charCodeAt(0));
+/** What a MIDI clip holds before Pro Tools trims it: positions in beats from its own zero. */
+interface MidiChunk {
+  notes: Note[];
+  controls: Control[];
+}
+
+/**
+ * The controllers and pitch bends in one "MdCDS" list (worked out from Pro Tools sessions of 2026).
+ * "Mdss" says which controller they are for, and "MdCD" has a position and a value for each.
+ * Undefined for a kind that has not been seen.
+ */
+function readControls(r: Reader, at: number, end: number): Control[] | undefined {
+  // Every part: its name, 2 bytes, then its size.
+  const about = at + 11;
+  const list = about + 10 + r.u32(about + 6);
+  const count = r.u32(list + 10);
+  if (count === 0) return [];
+  if (r.data[list + 3] !== 0x44 || list + 14 + count * 12 > end) return undefined; // the last D of "MdCD"
+  // Older versions leave out the 4 bytes before the kind.
+  const what = about + 10 + (r.u32(about + 6) >= 25 ? 4 : 0);
+  const [kind, number] = [r.u8(what), r.u8(what + 1)];
+  const low = kind === 0 ? -8192 : 0;
+  const high = kind === 0 ? 8191 : 127;
+  if (kind !== 0 && (kind !== 2 || number > 127)) return undefined;
+  const found: Control[] = [];
+  for (let i = 0, from = list + 14; i < count; i++, from += 12) {
+    const value = r.u32(from + 8) | 0;
+    if (value < low || value > high) return undefined;
+    found.push({ ...(kind === 0 ? {} : { number }), start: beatAt(r, from), value });
+  }
+  return found;
+}
+
+/** In beats: a note played a little before its clip begins still belongs to it. */
+const EARLY = 1 / 8;
+
+interface Midi {
+  tracks: MidiTrack[];
+  groups: number;
+  muted: number;
+  lostControls: number;
+}
+
+function readMidi(r: Reader, blocks: readonly Block[]): Midi {
+  const chunks: MidiChunk[] = [];
+  const found: Midi = { tracks: [], groups: 0, muted: 0, lostControls: 0 };
+  const isAt = (at: number, name: string): boolean => [...name].every((c, i) => r.data[at + i] === c.charCodeAt(0));
   for (const block of ofType(blocks, 0x2000)) {
     const end = block.at + block.size;
     for (let at = block.at; at + 20 <= end; ) {
-      if (!marker.every((c, i) => r.data[at + i] === c)) {
+      if (isAt(at, 'MdCDS') && at + 40 <= end) {
+        const controls = readControls(r, at, end);
+        if (!controls) found.lostControls++;
+        else for (const c of controls) chunks.at(-1)?.controls.push(c);
+        at += 11;
+        continue;
+      }
+      if (!isAt(at, 'MdNLB')) {
         at++;
         continue;
       }
       const count = r.u32(at + 11);
       at += 15;
-      const zero = r.u40(at);
       const notes: Note[] = [];
       for (let n = 0; n < count && at + 35 <= end; n++, at += 35) {
         notes.push({
           pitch: r.u8(at + 8),
-          start: (r.u40(at) - zero) / TICKS_PER_QUARTER,
+          start: beatAt(r, at),
           length: r.u40(at + 9) / TICKS_PER_QUARTER,
           velocity: Math.max(1, Math.min(127, r.u8(at + 17))),
         });
       }
-      chunks.push(notes);
+      chunks.push({ notes, controls: [] });
     }
   }
-  if (!chunks.length) return { tracks: [], groups: 0 };
+  if (!chunks.length) return found;
 
+  // A clip plays part of a chunk, and several clips can share one.
   const regions = [...descend(blocks, 0x2634, 0x2633), ...descend(blocks, 0x2002, 0x2001)]
     .flatMap((b) => ofType(b.children, 0x1007, 0x2628))
-    .map((b) => chunks[r.u32(b.at + b.size)]);
+    .map((b) => {
+      let from = 0;
+      let to = Infinity;
+      if (b.size > 12 && b.size > 11 + r.u32(b.at + 2)) {
+        const { offset, length } = r.range(r.string(b.at + 2).end);
+        if (length > 0 && offset > ZERO_TICKS / 2) [from, to] = [(offset - ZERO_TICKS) / TICKS_PER_QUARTER, (offset - ZERO_TICKS + length) / TICKS_PER_QUARTER];
+      }
+      return { chunk: chunks[r.u32(b.at + b.size)], from, to };
+    });
   let total = 0;
-  let groups = 0;
-  const tracks = descend(blocks, 0x1058, 0x1057).map((block, i): MidiTrack => {
-    const notes: Note[] = [];
+  found.tracks = descend(blocks, 0x1058, 0x1057).map((block, i): MidiTrack => {
+    const notes = new Map<string, Note>();
+    const controls: Control[] = [];
     for (const place of descend(block.children, 0x1056, 0x104f)) {
       if (isGroup(r, place)) {
-        groups++;
+        found.groups++;
         continue;
       }
-      const from = Math.abs(r.u40(place.at + 9) - ZERO_TICKS) / TICKS_PER_QUARTER;
-      const region = regions[r.u32(place.at + 4)] ?? [];
-      if ((total += region.length) > MAX_NOTES) throw new PtxError('This session has too many MIDI notes.');
-      for (const note of region) if (note.pitch <= 127 && note.length > 0) notes.push({ ...note, start: from + note.start });
+      if (isMuted(r, place)) {
+        found.muted++;
+        continue;
+      }
+      const { chunk, from, to } = regions[r.u32(place.at + 4)] ?? {};
+      if (!chunk || from === undefined || to === undefined) continue;
+      if ((total += chunk.notes.length + chunk.controls.length) > MAX_NOTES) throw new PtxError('This session has too many MIDI notes.');
+      const moved = beatAt(r, place.at + 9) - from;
+      for (const note of chunk.notes) {
+        const stop = note.start + note.length;
+        if (note.pitch > 127 || note.length <= 0 || note.start < from - EARLY || note.start >= to || stop <= from) continue;
+        const start = Math.max(0, note.start + moved);
+        // Two clips that meet can both hold a note that begins a little early.
+        if (stop + moved > start) notes.set(`${note.pitch}/${start.toFixed(4)}`, { ...note, start, length: stop + moved - start });
+      }
+      // The last value before the clip still holds where it begins.
+      const before = new Map<number | undefined, Control>();
+      for (const c of chunk.controls) {
+        if (c.start < from) before.set(c.number, c);
+        else if (c.start <= to) controls.push({ ...c, start: Math.max(0, c.start + moved) });
+      }
+      for (const c of before.values()) controls.push({ ...c, start: Math.max(0, from + moved) });
     }
-    return { name: r.string(block.at + 2).text || `MIDI ${i + 1}`, notes: notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch) };
+    return {
+      name: r.string(block.at + 2).text || `MIDI ${i + 1}`,
+      notes: [...notes.values()].sort((a, b) => a.start - b.start || a.pitch - b.pitch),
+      ...(controls.length ? { controls: controls.sort((a, b) => a.start - b.start) } : {}),
+    };
   }).filter((track) => track.notes.length);
-  return { tracks, groups };
+  return found;
 }
 
 /**
@@ -1029,7 +1124,7 @@ export function parsePtx(raw: Uint8Array): Session {
     const toSamples = tempos.length ? (beat: number) => beatToSeconds(tempos, beat) * sampleRate : undefined;
     const { gains, moving } = readClipGains(r, blocks);
     if (moving) warnings.push(`${moving} clip${moving === 1 ? ' has' : 's have'} a clip gain that changes over time. Only its first value is imported.`);
-    const { lanes, lost, lostGroups, lostFades, curved } = readLanes(r, blocks, readClipList(r, blocks, files, gains), readGroups(r, blocks, gains), toSamples);
+    const { lanes: everyLane, lost, lostGroups, lostFades, curved } = readLanes(r, blocks, readClipList(r, blocks, files, gains), readGroups(r, blocks, gains), toSamples);
     if (lostGroups) warnings.push(`${lostGroups} clip group${lostGroups === 1 ? '' : 's'} could not be read, so the clips in ${lostGroups === 1 ? 'it' : 'them'} are left out.`);
     if (lostFades) warnings.push(`${lostFades} fade${lostFades === 1 ? '' : 's'} could not be read.`);
     if (curved) warnings.push(`${curved} fade${curved === 1 ? ' has' : 's have'} a curve. LUNA gets a straight line of the same length.`);
@@ -1037,6 +1132,11 @@ export function parsePtx(raw: Uint8Array): Session {
     const { keys, lost: lostKeys } = readKeys(r, blocks);
     if (lostKeys) warnings.push(`${lostKeys} key signature${lostKeys === 1 ? '' : 's'} could not be read.`);
     const trackList = readTrackList(r, blocks);
+    const names = new Set([...trackList.values()].map((t) => t.name));
+    // A track's other playlists are lanes too, but only the one that shows has the name of a track.
+    const [lanes, hidden] = names.size ? split(everyLane, (l) => names.has(l.name)) : [everyLane, []];
+    const playlists = [...new Set(hidden.filter((l) => l.clips.length).map((l) => l.name))];
+    if (playlists.length) warnings.push(`${playlists.length} playlist${playlists.length === 1 ? ' that is not showing is' : 's that are not showing are'} left out: ${playlists.join(', ')}.`);
     const { looks, mix } = readStrips(r, blocks, trackList, toSamples);
     if (lanes.some((l) => !mix.has(l.name))) warnings.push('Some faders, pans and mutes could not be read.');
     const { markers, lost: lostMarkers } = readMarkers(r, blocks, toSamples);
@@ -1050,8 +1150,9 @@ export function parsePtx(raw: Uint8Array): Session {
       if (!(e instanceof RangeError)) throw e;
       warnings.push('The plugins could not be read, so they are not listed.');
     }
-    const names = new Set([...trackList.values()].map((t) => t.name));
-    const { tracks: played, groups: midiGroups } = readMidi(r, blocks);
+    const { tracks: played, groups: midiGroups, muted: mutedMidi, lostControls } = readMidi(r, blocks);
+    if (mutedMidi) warnings.push(`${mutedMidi} muted MIDI clip${mutedMidi === 1 ? ' is' : 's are'} left out.`);
+    if (lostControls) warnings.push('Some MIDI controllers could not be read.');
     if (midiGroups) warnings.push(`${midiGroups} MIDI clip group${midiGroups === 1 ? '' : 's'} cannot be imported yet, so the notes in ${midiGroups === 1 ? 'it' : 'them'} are left out.`);
     const [midi, stray] = split(played, (m) => names.has(m.name));
     let routes = new Map<string, Route>();

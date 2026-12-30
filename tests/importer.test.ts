@@ -243,6 +243,45 @@ describe('reading clip groups', () => {
     }
   });
 
+  it('reads which clips and clip groups are muted', () => {
+    const muted = { ...clip('Off', 0, 48000), muted: true };
+    expect(lanesOf({ lanes: [{ name: 'Kick', clips: [clip('On', 0), muted] }] }).lanes[0]!.clips.map((c) => c.muted)).toEqual([undefined, true]);
+  });
+
+  it('leaves out playlists that are not showing, and says so', () => {
+    const s = parsePtx(buildPtx({ ...SESSION, lanes: [...SESSION.lanes, { name: 'Kick.01', clips: [clip('Old take', 0)] }, { name: 'Kick.02', clips: [] }] }));
+    expect(s.lanes.map((l) => l.name)).toEqual(['Kick', 'Verb', 'Verb', 'Keys', 'Keys']);
+    expect(s.warnings).toEqual(['1 playlist that is not showing is left out: Kick.01.']);
+  });
+
+  it('places notes by where their clip begins, and only those it plays', () => {
+    const note = (pitch: number, start: number) => ({ pitch, start, length: 1, velocity: 90 });
+    const notes = [note(40, 1), note(41, 3.95), note(42, 5), note(43, 8)];
+    const read = (m: object) => parsePtx(buildPtx({ ...SESSION, midi: [{ name: 'Bass', at: 16, notes, ...m }] })).midi[0]!;
+    expect(read({}).notes.map((n) => [n.pitch, n.start])).toEqual([[40, 17], [41, 19.95], [42, 21], [43, 24]]);
+    expect(read({ from: 4, length: 4 }).notes.map((n) => [n.pitch, +n.start.toFixed(2)])).toEqual([[41, 15.95], [42, 17]]);
+    // Nothing can come before the session does.
+    expect(read({ from: 4, length: 4, at: 0 }).notes[0]).toMatchObject({ pitch: 41, start: 0 });
+  });
+
+  it('reads controllers and pitch bends, with the value that holds where a trimmed clip begins', () => {
+    const controls = [{ number: 64, points: [[1, 127], [3, 0], [9, 127]] as [number, number][] }, { points: [[2, -8192], [6, 8191]] as [number, number][] }, { kind: 9, points: [[2, 1]] as [number, number][] }];
+    const s = parsePtx(buildPtx({ ...SESSION, midi: [{ ...SESSION.midi![0]!, from: 2, length: 4, notes: [{ pitch: 40, start: 2, length: 1, velocity: 90 }], controls }] }));
+    expect(s.midi[0]!.controls).toEqual([{ number: 64, start: 4, value: 127 }, { start: 4, value: -8192 }, { number: 64, start: 5, value: 0 }, { start: 8, value: 8191 }].sort((a, b) => a.start - b.start || (a.number === undefined ? -1 : 1)));
+    expect(s.warnings).toEqual(['Some MIDI controllers could not be read.']);
+  });
+
+  it('tells the sustain pedal from the pitch bend in older sessions too', () => {
+    const controls = [{ number: 64, points: [[0, 127]] as [number, number][] }];
+    expect(parsePtx(buildPtx({ ...SESSION, older: true, midi: [{ ...SESSION.midi![0]!, controls }] })).midi[0]!.controls).toEqual([{ number: 64, start: 4, value: 127 }]);
+  });
+
+  it('leaves out muted MIDI clips, and says so', () => {
+    const s = parsePtx(buildPtx({ ...SESSION, midi: [{ ...SESSION.midi![0]!, muted: true }] }));
+    expect(s.midi).toEqual([]);
+    expect(s.warnings).toEqual(['1 muted MIDI clip is left out.']);
+  });
+
   it('leaves out MIDI groups, and says so', () => {
     const s = parsePtx(buildPtx({ ...SESSION, midi: [{ ...SESSION.midi![0]!, grouped: true }] }));
     expect(s.midi).toEqual([]);
@@ -460,6 +499,30 @@ describe('importing into LUNA', () => {
     const notes = engine.requests.find((r) => r.path.endsWith('/create_note'))!.data as { notes: unknown[] };
     expect(notes.notes[0]).toMatchObject({ note: 40, start: 4 * Luna.TICKS_PER_BEAT, stop: 5 * Luna.TICKS_PER_BEAT, velocity: 90 });
     expect(engine.transactions).toEqual([]);
+  });
+
+  it('mutes clips, and adds controllers even where LUNA would end the clip', async () => {
+    const { engine, target, folder, options } = await connected();
+    const lanes = [{ name: 'Kick', clips: [clip('On', 0), { ...clip('Off', 0, 48000), muted: true }] }];
+    // LUNA draws a clip from bar 2 to bar 3 around this note; the pedal goes down before it, and up after it.
+    const midi = [{ name: 'Bass', at: 0, notes: [{ pitch: 40, start: 4, length: 1, velocity: 90 }], controls: [{ number: 64, points: [[2, 0], [3, 127], [10, 0]] as [number, number][] }, { points: [[5, -8192], [6, 0]] as [number, number][] }] }];
+    const session = parsePtx(buildPtx({ ...SESSION, lanes, midi }));
+    expect(await importInto(target, { session, tracks: arrange(session).tracks, midi: session.midi, folder }, options)).toMatchObject({ clips: 2, midiTracks: 1, problems: [] });
+    await engine.settled();
+    const clipsOf = async (name: string) => {
+      const playlist = target.playlistFor(target.visibleTracks.find((x) => x.name.value === name)!)!;
+      await playlist.clips.load();
+      await Promise.all(playlist.clips.items.map((c) => c.load()));
+      return playlist.clips.items;
+    };
+    expect((await clipsOf('Kick')).map((c) => [c.name.value, c.muted.value])).toEqual([['On', false], ['Off', true]]);
+    const [bass] = await clipsOf('Bass');
+    await bass!.midi.ready();
+    const T = Luna.TICKS_PER_BEAT;
+    const events = bass!.midi.events.items.map((e) => [(bass!.start.value! + e.tick) / T, e.status, e.data1, e.data2]);
+    expect(events.filter(([, status]) => status! >= 0xb0)).toEqual([[4, 0xb0, 64, 127], [5, 0xe0, 0, 0], [6, 0xe0, 0, 64], [10, 0xb0, 64, 0]]);
+    expect(events.find(([, status]) => status === 0x90)).toEqual([4, 0x90, 40, 90]);
+    expect(bass!.stop.value!).toBeGreaterThan(10 * T);
   });
 
   it('adds the clips as one undo step only when LUNA runs at the rate of the audio', async () => {

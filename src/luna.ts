@@ -1,6 +1,6 @@
 // Finds Pro Tools sessions through LUNA and builds the chosen tracks in the open LUNA session.
 import type { PlannedClip, PlannedTrack } from './arrange.ts';
-import { type AuxTrack, type Insert, type Key, type Marker, type Meter, type MidiTrack, type Session, type Tempo } from './ptx.ts';
+import { type AuxTrack, type Control, type Insert, type Key, type Marker, type Meter, type MidiTrack, type Session, type Tempo } from './ptx.ts';
 import { type Choice, settingsFor } from './plugins.ts';
 import { paletteColor } from './palette.ts';
 import { connect, setLevels } from './routing.ts';
@@ -288,6 +288,41 @@ async function rendered(clip: Luna.Clip): Promise<void> {
   while (clip.renderState.value !== undefined && clip.renderState.value !== 'current' && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
 }
 
+/**
+ * Add controllers and pitch bends to a MIDI clip, and check that LUNA has them. The clip must reach
+ * as far as the last one, such as the end of a pedal. Of those before it, only the last of each counts.
+ */
+async function addControls(clip: Luna.Clip, controls: readonly Control[]): Promise<void> {
+  await clip.load();
+  const [start, stop] = [clip.start.value!, clip.stop.value!];
+  const before = new Map<number | undefined, Control>();
+  const events: { tick: number; control: Control }[] = [];
+  for (const control of controls) {
+    const tick = Luna.beatsToTicks(control.start) - start;
+    if (tick < 0) before.set(control.number, control);
+    else events.push({ tick, control });
+  }
+  events.unshift(...[...before.values()].map((control) => ({ tick: 0, control })));
+  const to = events.reduce((last, { tick }) => Math.max(last, start + tick + 1), stop);
+  if (to > stop) {
+    await clip.trim(start, to);
+    await clip.load();
+  }
+  const isControl = ({ status }: { status: number }): boolean => [0xb0, 0xe0].includes(status & 0xf0);
+  await clip.addMidi(events.map(({ tick, control: { number, value } }) => {
+    const bend = value + 8192;
+    return number === undefined ? { tick, status: 0xe0, data1: bend & 127, data2: bend >> 7 } : { tick, status: 0xb0, data1: number, data2: value };
+  }));
+  await clip.midi.ready();
+  const until = Date.now() + 3000;
+  let arrived = 0;
+  while ((arrived = clip.midi.events.items.filter(isControl).length) < events.length) {
+    if (Date.now() > until) throw new Error(`LUNA has ${arrived} of ${events.length}`);
+    await new Promise((r) => setTimeout(r, 50));
+    await clip.midi.refresh();
+  }
+}
+
 /** A track or folder made in LUNA, by its name in Pro Tools. */
 export interface Made {
   channel: Luna.Track | Luna.Bus;
@@ -422,9 +457,9 @@ export async function importInto(target: Luna.Session, request: ImportRequest, o
         added.push({ clip: inserted!, plan: clip, end: clip.start + length });
       }
       for (const one of added) {
-        const { gain, fadeIn, fadeOut, crossfade } = one.plan;
+        const { gain, fadeIn, fadeOut, crossfade, muted } = one.plan;
         const next = crossfade && added.find((c) => Math.abs(c.plan.start - one.end) < 2)?.clip;
-        if (gain || fadeIn || fadeOut || next) edited.push({ ...one, next });
+        if (gain || fadeIn || fadeOut || next || muted) edited.push({ ...one, next });
       }
     }
   };
@@ -434,11 +469,11 @@ export async function importInto(target: Luna.Session, request: ImportRequest, o
   if (edited.length) {
     try {
       await Promise.all(edited.flatMap(({ clip, next }) => [clip.load(), next?.load()]));
-      await target.transaction('Set Pro Tools clip gain and fades', async () => {
+      await target.transaction('Set Pro Tools clip gain, fades and mutes', async () => {
         for (const { clip, next, plan, end } of edited) {
           const span = (from: number, to: number): number => Math.max(1, ticks(to) - ticks(from));
           const shape = 'linear';
-          const { gain, fadeIn, fadeOut, crossfade } = plan;
+          const { gain, fadeIn, fadeOut, crossfade, muted } = plan;
           const { before, length } = crossfade ?? { before: 0, length: 0 };
           const align = before <= length * 0.1 ? 'after' : before >= length * 0.9 ? 'before' : 'center';
           // One that LUNA refuses must not undo the others.
@@ -453,10 +488,11 @@ export async function importInto(target: Luna.Session, request: ImportRequest, o
           if (fadeIn) await attempt('fade in', () => clip.setFadeIn(span(plan.start, Math.min(end, plan.start + fadeIn)), { shape }));
           if (fadeOut) await attempt('fade out', () => clip.setFadeOut(span(Math.max(plan.start, end - fadeOut), end), { shape }));
           if (crossfade && next) await attempt('crossfade', () => clip.crossfade(next, span(end - before, end - before + length), { align, shape }));
+          if (muted) await attempt('mute', () => clip.setMuted(true));
         }
       });
     } catch (e) {
-      problems.push(`Clip gain and fades: ${message(e)}`);
+      problems.push(`Clip gain, fades and mutes: ${message(e)}`);
     }
   }
 
@@ -472,11 +508,18 @@ export async function importInto(target: Luna.Session, request: ImportRequest, o
       await target.playlists.load();
       const playlist = target.playlistFor(track!);
       if (!playlist) throw new Error('LUNA made the track but not its playlist, so its notes were left out.');
-      await playlist.createNotes(plan.notes.map((n) => {
+      const { clip } = await playlist.createNotes(plan.notes.map((n) => {
         const startTick = Luna.beatsToTicks(n.start);
         return { pitch: n.pitch, velocity: n.velocity, startTick, stopTick: Math.max(startTick + 1, Luna.beatsToTicks(n.start + n.length)) };
       }));
       midiTracks++;
+      if (plan.controls) {
+        try {
+          await addControls(clip, plan.controls);
+        } catch (e) {
+          problems.push(`The MIDI controllers of ${plan.name}, such as the sustain pedal: ${message(e)}`);
+        }
+      }
     } catch (e) {
       problems.push(`${plan.name}: ${message(e)}`);
     }

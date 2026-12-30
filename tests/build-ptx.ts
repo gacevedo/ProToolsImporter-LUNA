@@ -22,6 +22,7 @@ export interface FixtureClip {
   fade?: { kind: number; before: number; length: number; shape?: number } | 'as audio';
   beat?: number;
   gain?: number;
+  muted?: boolean;
 }
 
 /** A clip group on a lane, by its place in `groups`. */
@@ -29,6 +30,7 @@ export interface PlacedGroup {
   group: number;
   start: number;
   beat?: number;
+  muted?: boolean;
 }
 
 export interface FixtureGroup {
@@ -94,7 +96,8 @@ export interface Fixture {
   mix?: { name: string; gain: Lane; mute: Lane; pans: Lane[] }[];
   /** In ticks from the zero of the file, so 1e12 is the start. */
   markers?: { name: string; at: number; inSamples?: boolean; view?: boolean }[];
-  midi?: { name: string; at: number; grouped?: boolean; notes: { pitch: number; start: number; length: number; velocity: number }[] }[];
+  /** `from` and `length` are the part of the notes that the clip plays; controllers have a number, and pitch bends none. */
+  midi?: { name: string; at: number; grouped?: boolean; muted?: boolean; from?: number; length?: number; controls?: { kind?: number; number?: number; points: [beat: number, value: number][] }[]; notes: { pitch: number; start: number; length: number; velocity: number }[] }[];
 }
 
 export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
@@ -108,7 +111,7 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     const fade = 'file' in c ? c.fade : undefined;
     const index = !('file' in c) ? c.group : typeof fade === 'object' ? listed.indexOf(c) : clips.indexOf(c);
     const at = c.beat !== undefined ? ZERO + c.beat * 960000 : c.start + (inGroup ? ZERO : 0);
-    const place = block(0x104f, zeros(2), le(index, 4), [0], le(at, 7), [c.beat === undefined ? 0 : 0x40], zeros(3), ['file' in c ? 0 : 1]);
+    const place = block(0x104f, [c.muted ? 1 : 0, 0], le(index, 4), [0], le(at, 7), [c.beat === undefined ? 0 : 0x40], zeros(3), ['file' in c ? 0 : 1]);
     return block(0x1050, place, zeros(44 - place.length), [fade ? 1 : 0], zeros(4));
   };
   const midi = f.midi ?? [];
@@ -173,10 +176,15 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     })),
     block(0x2637, le(gained.length, 4), ...gained.map((c) => bytes([1, 0x46, 1, 0], le(22, 4), zeros(2), le(1, 4), le(4, 2), zeros(10), [...new Uint8Array(new Float32Array([c.gain!]).buffer)]))),
     block(0x1054, ...f.lanes.map((l) => block(0x1052, text(l.name), ...l.clips.map((c) => placed(c, false))))),
-    block(0x2000, ...midi.map((m) => bytes('MdNLB', zeros(6), le(m.notes.length, 4), ...m.notes.map((n) => bytes(le(ZERO + n.start * 960000, 5), zeros(3), n.pitch, le(n.length * 960000, 5), zeros(3), n.velocity, zeros(17))))), zeros(40)),
-    block(0x2634, ...midi.map((_, i) => block(0x2633, block(0x2628, zeros(4)), le(i, 4)))),
+    block(0x2000, ...midi.map((m) => bytes('MdNLB', zeros(6), le(m.notes.length, 4), ...m.notes.map((n) => bytes(le(ZERO + n.start * 960000, 5), zeros(3), n.pitch, le(n.length * 960000, 5), zeros(3), n.velocity, zeros(17))), ...(m.controls ?? []).map((c) => {
+      const what = [c.kind ?? (c.number === undefined ? 0 : 2), c.number ?? 0];
+      const about = f.older ? bytes('Mdss', le(1, 2), le(5, 4), what, zeros(3)) : bytes('Mdss', le(1, 2), le(25, 4), le(1, 4), what, zeros(19));
+      const list = bytes('MdCD', le(1, 2), le(4 + c.points.length * 12, 4), le(c.points.length, 4), ...c.points.map(([beat, value]) => bytes(le(ZERO + beat * 960000, 5), zeros(2), 0x40, le(value < 0 ? value + 2 ** 32 : value, 4))));
+      return bytes('MdCDS', le(2, 2), le(about.length + list.length, 4), about, list);
+    }))), zeros(40)),
+    block(0x2634, ...midi.map((m, i) => block(0x2633, block(0x2628, text(`${m.name}-01`), [0, 0x51, 0x50, 0, 8], le(ZERO + (m.from ?? 0) * 960000, 5), le((m.length ?? 64) * 960000, 5), zeros(8)), le(i, 4)))),
     block(0x2519, ...names.map((name, i) => block(0x251a, [f.kinds?.[name] ?? (folders.some((x) => x.name === name && x.routing) ? 2 : 0), 0], text(name), [(f.mix?.find((m) => m.name === name)?.pans.length ?? 1) - 1], uid(name), le(0, 4), zeros(8)))),
-    block(0x1058, ...midi.map((m, i) => block(0x1057, text(m.name), block(0x1056, block(0x104f, zeros(2), le(i, 4), [0], le(ZERO + m.at * 960000, 7), [0x40], zeros(3), [m.grouped ? 1 : 0]))))),
+    block(0x1058, ...midi.map((m, i) => block(0x1057, text(m.name), block(0x1056, block(0x104f, [m.muted ? 1 : 0, 0], le(i, 4), [0], le(ZERO + m.at * 960000, 7), [0x40], zeros(3), [m.grouped ? 1 : 0]))))),
   );
   const out = new Uint8Array(bytes(3, '0010111100101011', 0, 5, seed, body));
   let step = 0;

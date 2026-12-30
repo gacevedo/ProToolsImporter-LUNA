@@ -17,6 +17,7 @@ export interface PlannedClip {
   fadeOut?: number;
   /** Into the clip that starts where this one ends. */
   crossfade?: Crossfade;
+  muted?: true;
 }
 
 export interface PlannedTrack {
@@ -61,7 +62,7 @@ function pair(session: Session, first: Lane, second: Lane): PlannedClip[] | unde
   const clips: PlannedClip[] = [];
   for (const [i, a] of first.clips.entries()) {
     const b = second.clips[i]!;
-    if (a.start !== b.start || a.offset !== b.offset || a.length !== b.length || a.gain !== b.gain) return undefined;
+    if (a.start !== b.start || a.offset !== b.offset || a.length !== b.length || a.gain !== b.gain || a.muted !== b.muted) return undefined;
     if (a.length <= 0 || (a.file === undefined && b.file === undefined)) continue;
     if (a.file === undefined || b.file === undefined) return undefined;
     const name = a.name.replace(LEFT, '');

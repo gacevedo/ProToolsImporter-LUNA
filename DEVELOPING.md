@@ -30,6 +30,10 @@ mutes and their automation (`0x260a`), markers (`0x2030`), folders (`0x210c`), c
 finished sessions instead, so nested groups, gain on a group and MIDI groups have not been seen in a real file. The comments in `src/ptx.ts` say what each holds. Do the same for anything new.
 Never put someone's session in this repository: `tests/build-ptx.ts` builds the ones the tests need.
 
+MIDI: positions in a chunk (`0x2000`) count from a zero of its own. Each clip (`0x2628`) says which part of its chunk it
+plays, and several can share one. `MdCDS` lists hold controllers and pitch bends. A clip that is muted has a 1 at the
+start of its placement (`0x104f`). A track's playlists are all lanes, but only the one that shows is in the track list (`0x2519`).
+
 Plugin settings: a plugin's `0x1038` block holds AAX chunks, each with a header of 56 bytes (its size, version, maker,
 product, plugin and chunk codes, then a name). Many makers' AUs save the same data in their own state: FabFilter's
 `FFBS`, iZotope's compressed JSON, Waves' XML. But `set_inserts` and the preset commands take a plugin's state only as

@@ -16,12 +16,12 @@ Brings the tracks, audio clips and MIDI of a Pro Tools session into the open LUN
 - **The names of the plugins** on each track, in the panel and in the track's comments, with those that were bypassed or inactive
 - **Plugins you also have in LUNA**, some with [their settings](#plugin-settings). The panel picks the same plugin when LUNA has it, and you can choose another for each of the rest.
 - **Folders**, basic and routing, and the order of the tracks
-- **MIDI notes**, onto instrument tracks. Choose an instrument in LUNA to hear them.
+- **MIDI notes**, with controllers such as the sustain pedal and pitch bend, onto instrument tracks. Choose an instrument in LUNA to hear them.
 - **The tempo**, with its changes. You can change the first one, or keep LUNA's.
 - **Meter and key signatures**
-- **Clip gain, fades and crossfades**. Fades become straight lines
+- **Clip gain, mutes, fades and crossfades**. Fades become straight lines
 
-It does not import click tracks, VCAs, MIDI clip groups, instrument tracks without notes, plugin automation, moving clip gain, the settings of most plugins, sidechains or Elastic Audio.
+It does not import click tracks, VCAs, playlists that are not showing, muted MIDI clips, MIDI clip groups, aftertouch and program changes, instrument tracks without notes, plugin automation, moving clip gain, the settings of most plugins, sidechains or Elastic Audio.
 
 ## How to use it
 
