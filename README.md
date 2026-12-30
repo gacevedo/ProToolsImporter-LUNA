@@ -2,7 +2,7 @@
 
 Brings the tracks, audio clips and MIDI of a Pro Tools session into the open LUNA session.
 
-<img src="screenshot.png" width="401" alt="The panel in LUNA, showing the options, plugins and tracks of a Pro Tools session">
+![Pro Tools Importer in LUNA’s side panel, showing the options, plugins and tracks of a Pro Tools session](screenshot.png)
 
 ## What it imports
 
@@ -14,7 +14,7 @@ Brings the tracks, audio clips and MIDI of a Pro Tools session into the open LUN
 - **Markers**
 - **Track colors and comments**
 - **The names of the plugins** on each track, in the panel and in the track's comments, with those that were bypassed or inactive
-- **Plugins LUNA has too**, with their settings for FabFilter Pro-C 2, Pro-DS, Pro-L 2 and Pro-Q 3, and at their defaults for the others. The panel picks the same plugin when LUNA has it, and you can choose another for each of the rest. Those with their settings are on or bypassed as in Pro Tools; other effects start bypassed, and instruments on.
+- **Plugins you also have in LUNA**, some with [their settings](#plugin-settings). The panel picks the same plugin when LUNA has it, and you can choose another for each of the rest.
 - **Folders**, basic and routing, and the order of the tracks
 - **MIDI notes**, onto instrument tracks. Choose an instrument in LUNA to hear them.
 - **The tempo**, with its changes. You can change the first one, or keep LUNA's.
@@ -35,13 +35,22 @@ The import takes several undo steps: each tempo, meter and key, the audio tracks
 
 Run LUNA at the session's sample rate. LUNA 3.1.4 can crash while it converts many clips to another rate, so the panel warns first, and then adds the clips one at a time, each its own undo step.
 
+## Plugin settings
+
+Every plugin saves its settings in its own way, so support is added one plugin at a time, after checking in LUNA that every setting arrives. The panel marks the ones that work: **settings are copied**.
+
+- **So far:** FabFilter Pro-C 2, Pro-DS, Pro-L 2 and Pro-Q 3. You need the same plugin in LUNA, not a newer one such as Pro-Q 4. They are on or bypassed as in Pro Tools.
+- **All others** load at their defaults. Effects start bypassed, so they don't change the sound until you set them; instruments start on.
+
+Is one you use missing? Open an issue with its name.
+
 ## Limits
 
 - Aux tracks that nothing imported plays into are left out, such as click tracks and those fed by a hardware input or by the extra outputs of an instrument plugin.
 - Tracks that play to a hardware output, or to something that is not imported, play to LUNA's main output. That includes tracks that Pro Tools sends nowhere audible, such as one that only feeds a sidechain.
 - LUNA has 8 sends for each track and Pro Tools 10.
 - A Master Fader becomes a bus that everything in its path plays through. Its plugins come after the fader in Pro Tools, and before it in LUNA.
-- Settings are copied only for FabFilter Pro-C 2, Pro-DS, Pro-L 2 and Pro-Q 3 so far, and only into the same plugin, not a newer one. Pro Tools uses AAX plugins, which LUNA does not load, so each needs an AU, VST3 or UAD version. Plugins fill LUNA's slots from the first, in the same order but without the gaps, and LUNA has 8 slots for effects.
+- Pro Tools uses AAX plugins, which LUNA does not load, so each needs an AU, VST3 or UAD version. Plugins fill LUNA's slots from the first, in the same order but without the gaps, and LUNA has 8 slots for effects.
 - On a track that becomes one mono track per channel, a chosen plugin is inserted on every one of them, bypassed.
 - Avid does not publish the session format, so what is known of it was worked out from real files. It has been tried on a small number of real sessions only, last saved between 2019 and 2026. Check the result against Pro Tools before relying on it.
 - Tracks with more than two channels become mono tracks, one for each channel, named after it: `Piano L`, `Piano C`, `Piano LFE`. Each gets the track's fader and mute, with their automation, but not its pans.
