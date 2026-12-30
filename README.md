@@ -37,11 +37,14 @@ Run LUNA at the session's sample rate. LUNA 3.1.4 can crash while it converts ma
 
 ## Plugin settings
 
-Every maker's plugins save their settings in their own way, so support is added one maker at a time. The panel marks the plugins it works for: **settings are copied**. The importer then checks that LUNA took every setting, and tells you if not.
+Settings are copied for **every plugin** from these makers, as long as LUNA has the same plugin:
 
-- **FabFilter.** Tried with Pro-C 2, Pro-DS, Pro-L 2, Pro-Q 3 and Pro-Q 4 from Pro Tools sessions; the others should work too. You need the same version in LUNA: Pro-Q 3 settings do not go into Pro-Q 4. They are on or bypassed as in Pro Tools.
-- **Universal Audio's UAD-2 plugins**, into the same UAD-2 plugin in LUNA. Tried with sessions that use the API 550A, Neve 1073 and UA 1176AE. The native UADx versions load at their defaults for now.
-- **All others** load at their defaults. Effects start bypassed, so they don't change the sound until you set them; instruments start on.
+- **FabFilter**, in the same version: Pro-Q 3 settings do not go into Pro-Q 4.
+- **Universal Audio UAD-2**. The native UADx versions are not included yet.
+
+The panel marks them: **settings are copied**. They are on or bypassed as in Pro Tools. After setting a plugin, the importer checks that LUNA took every value. If something does not fit, it bypasses the plugin and tells you.
+
+Plugins from **all other makers** load at their defaults. Effects start bypassed, so they don't change the sound until you set them; instruments start on. Each maker saves settings in its own way, so support is added one maker at a time.
 
 Is one you use missing? Open an issue with its name.
 
