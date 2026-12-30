@@ -1,0 +1,27 @@
+{
+  "name": "pro_tools_importer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Pro Tools Importer, a LUNA Add On built with @uaudio/luna-builder-sdk",
+  "scripts": {
+    "build": "tsc && vite build",
+    "dev": "vite build --watch",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "serve": "ua-builder serve",
+    "install-addon": "npm run build && ua-builder install",
+    "pack": "npm run build && node scripts/pack.mjs",
+    "inspect": "node scripts/inspect.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@uaudio/luna-builder-sdk": "file:../luna-builder-sdk/plugins/ua-luna-builder",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  },
+  "license": "Apache-2.0",
+  "author": "Gabriel Acevedo"
+}

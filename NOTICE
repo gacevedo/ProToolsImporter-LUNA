@@ -1,0 +1,22 @@
+Pro Tools Importer for LUNA
+Copyright 2026 Gabriel Acevedo
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file, or
+http://www.apache.org/licenses/LICENSE-2.0.
+
+src/ptx.ts is ported from logic2ableton (https://github.com/Evilander/logic2ableton),
+Copyright (c) 2025 evilander, under the MIT License: see licenses/logic2ableton-MIT.txt.
+The built dist/main.js contains it.
+
+vendor/luna.global.js is @uaudio/luna-builder-sdk 3.1.4, unmodified:
+
+    @uaudio/luna-builder-sdk
+    Copyright 2026 Universal Audio, Inc.
+
+    This product is licensed under the Apache License, Version 2.0. See the LICENSE
+    file, or http://www.apache.org/licenses/LICENSE-2.0.
+
+Pro Tools Importer is an independent project, not made or endorsed by Universal Audio
+or Avid.
+Product and company names belong to their owners, and are used only to identify
+their products.

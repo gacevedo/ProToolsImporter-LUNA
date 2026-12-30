@@ -1,0 +1,19 @@
+// The colors of Pro Tools' palette, sampled from a screenshot of Pro Tools 2026.
+//
+// A track stores a color number. The palette's 3 rows of 23 fit numbers in rows of 24, starting
+// at 24, with the first of each row not shown: the first swatch is 25 and the last is 95.
+const FIRST = 24;
+const ROW = 24;
+
+const SWATCHES = [
+  0x2b32fc, 0x5633fc, 0x8735fb, 0xbe39fc, 0xbd2ec0, 0xbc2588, 0xbc1d53, 0xbb180d, 0xbc1f0c, 0xbc520d, 0xbd8812, 0xbfc412, 0x89c412, 0x57c60f, 0x2ec50f, 0x1dc50f, 0x1bc653, 0x1ec388, 0x24c2c0, 0x27c1fd, 0x2184fb, 0x1c4afc, 0x1932fc,
+  0x1e1ca3, 0x361da2, 0x551fa2, 0x7322a3, 0x7c1d88, 0x7a1666, 0x7a1046, 0x790c0b, 0x7a120a, 0x7a310d, 0x7a510d, 0x88800f, 0x66800c, 0x487f0d, 0x2d7f0d, 0x187f0d, 0x157f33, 0x157f50, 0x1b8b7d, 0x1d8ca3, 0x1968a4, 0x1646a3, 0x1323a2,
+  0x150c5f, 0x210d5f, 0x300d5f, 0x410f5f, 0x4b0e57, 0x470a41, 0x460831, 0x46050c, 0x470c0b, 0x461d0b, 0x472c0d, 0x574d0e, 0x43490b, 0x324a0d, 0x224a0c, 0x154b0c, 0x0f4a1d, 0x0f4a2c, 0x13594c, 0x17585e, 0x15465e, 0x12355f, 0x10225f,
+];
+
+/** The color of a number, as 0xRRGGBB; undefined for the default color and for unknown numbers. */
+export function paletteColor(number: number): number | undefined {
+  const row = Math.floor((number - FIRST) / ROW);
+  const column = (number - FIRST) - row * ROW - 1;
+  return row < 0 || row > 2 || column < 0 ? undefined : SWATCHES[row * (ROW - 1) + column];
+}

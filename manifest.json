@@ -1,0 +1,18 @@
+{
+    "package_name": "Pro Tools Importer",
+    "id": "com.gabrielacevedo.protoolsimporter.luna",
+    "title": "Pro Tools Importer",
+    "version": "0.1.0",
+    "manufacturer": "Gabriel Acevedo",
+    "description": "Brings the tracks, audio clips and MIDI of a Pro Tools session (.ptx) into the open LUNA session.",
+    "sdk_version": "3.1.4",
+    "min_luna_version": "3.1.4",
+    "icon": "icon.png",
+    "screenshot": "screenshot.png",
+    "html": "index.html",
+    "target": "browser",
+    "unload_on_close": true,
+    "categories": [
+        "Import & Export"
+    ]
+}
