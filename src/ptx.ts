@@ -874,8 +874,8 @@ function trackOf(r: Reader, strip: Block, tracks: ReadonlyMap<string, NamedTrack
 /**
  * The values in a plugin's 0x1038 block, when it saves them as Avid's own plugins and some of
  * FabFilter's do: after "Complete Controls State", d_ and a double or l_ and a whole number for each
- * control, always big-endian. Universal Audio's have a number and a name after the d_, as in "d_3: Attack";
- * with those, zeros fill the text up to 4 bytes. Pro-Q 3 has FabFilter's own list: "FFBS", 1, how many values, and each as a float, all little-endian.
+ * control, always big-endian. Universal Audio's have a number after the d_, from 1, and those for UAD-2
+ * a number from 0 and a name, as in "d_3: Attack"; zeros fill the text up to 4 bytes. Pro-Q 3 has FabFilter's own list: "FFBS", 1, how many values, and each as a float, all little-endian.
  */
 function readSettings(r: Reader, block: Block): { values: number[]; names?: string[] } | undefined {
   const data = r.data.subarray(block.at, block.at + block.size);
@@ -902,7 +902,9 @@ function readSettings(r: Reader, block: Block): { values: number[]; names?: stri
     const from = at + Math.floor(length / 4) * 4 + 4;
     if (length < 0 || from + width > data.length) return undefined;
     const label = String.fromCharCode(...data.subarray(at + 2, at + length));
-    if (label) {
+    if (/^\d+$/.test(label)) {
+      if (Number(label) !== values.length + 1) return undefined;
+    } else if (label) {
       const [, number, name] = /^(\d+): (.+)$/.exec(label) ?? [];
       if (!name || Number(number) !== values.length) return undefined;
       names.push(name);

@@ -74,7 +74,7 @@ export interface Fixture {
   /** Those not simply on, by plugin name. */
   pluginStates?: Record<string, 'bypassed' | 'inactive'>;
   /** The values a plugin saves, by its name: decimals and whole numbers. */
-  pluginSettings?: Record<string, ({ d: number; name?: string } | number)[]>;
+  pluginSettings?: Record<string, ({ d: number; name?: string; numbered?: boolean } | number)[]>;
   /** The four-letter code of every plugin's maker. */
   pluginMaker?: string;
   /** The four-letter code of every plugin. */
@@ -138,7 +138,7 @@ export function buildPtx(f: Fixture, seed = 0x0b): Uint8Array {
     const rack = f.plugins && block(0x2627, ...Array.from({ length: 11 }, (_, slot) => {
       const plugin = f.plugins![name]?.[slot];
       if (!plugin) return block(0x2625, block(0x2626));
-      const one = block(0x2616, block(0x2615, block(0x2626), le(pluginList.indexOf(plugin), 2), block(0x2613, [255, 255], block(0x1038, zeros(17), f.pluginSettings?.[plugin] ? f.settingsAsFloats ? bytes('FabFilter Plugin State', zeros(14), 'FFBS', le(1, 4), le(f.pluginSettings[plugin].length, 4), ...f.pluginSettings[plugin].map((v) => [...new Uint8Array(new Float32Array([typeof v === 'number' ? v : v.d]).buffer)]), 'FQ3p') : bytes('elckComplete Controls State', zeros(9), [1, 1, 1], ...f.pluginSettings[plugin].map((v, n) => (typeof v === 'number' ? bytes('l_', zeros(2), le(v, 4).reverse()) : bytes(padded(v.name ? `d_${n}: ${v.name}` : 'd_'), [...new Uint8Array(new Float64Array([v.d]).buffer)].reverse()))), zeros(8)) : []), [f.pluginStates?.[plugin] === 'inactive' ? 0 : 1, 0, 255, 255])), [f.pluginStates?.[plugin] === 'bypassed' ? 1 : 0], block(0x2614, zeros(4)));
+      const one = block(0x2616, block(0x2615, block(0x2626), le(pluginList.indexOf(plugin), 2), block(0x2613, [255, 255], block(0x1038, zeros(17), f.pluginSettings?.[plugin] ? f.settingsAsFloats ? bytes('FabFilter Plugin State', zeros(14), 'FFBS', le(1, 4), le(f.pluginSettings[plugin].length, 4), ...f.pluginSettings[plugin].map((v) => [...new Uint8Array(new Float32Array([typeof v === 'number' ? v : v.d]).buffer)]), 'FQ3p') : bytes('elckComplete Controls State', zeros(9), [1, 1, 1], ...f.pluginSettings[plugin].map((v, n) => (typeof v === 'number' ? bytes('l_', zeros(2), le(v, 4).reverse()) : bytes(padded(v.name ? `d_${n}: ${v.name}` : v.numbered ? `d_${n + 1}` : 'd_'), [...new Uint8Array(new Float64Array([v.d]).buffer)].reverse()))), zeros(8)) : []), [f.pluginStates?.[plugin] === 'inactive' ? 0 : 1, 0, 255, 255])), [f.pluginStates?.[plugin] === 'bypassed' ? 1 : 0], block(0x2614, zeros(4)));
       return f.multiMono?.includes(plugin) ? block(0x2617, one) : one;
     }));
     const route = f.routes?.[name];

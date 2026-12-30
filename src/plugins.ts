@@ -46,7 +46,11 @@ const EXTRA: Record<string, number> = { FL2p: 1 };
 export interface Settings {
   values: readonly number[];
   controls: number;
-  /** What the controls must be called. With names, the values are from 0 to 1. */
+  /** Whether the values are from 0 to 1, and not in each control's own units. */
+  normalized: boolean;
+  /** Whether they are for the controls in the order LUNA lists them, which have no numbers there. */
+  inOrder?: true;
+  /** What the controls must be called. */
   names?: readonly string[];
 }
 
@@ -56,6 +60,9 @@ export interface Settings {
  */
 const isUad = ({ maker, product }: Pick<Insert, 'maker' | 'product'>, pluginId: string): boolean => maker === 'VSTw' && !!product && pluginId === `com.universal_audio_inc.vst.${product}`;
 
+/** Whether this is one of Universal Audio's native plugins, which LUNA calls by names of its own. */
+const isNative = (pluginId: string): boolean => pluginId.startsWith('uaudio_');
+
 /**
  * The values to set in the LUNA plugin, or undefined when they cannot be copied: the first for its control
  * "0", and so on, out of `controls`. For UAD-2 plugins, and FabFilter's AUs, which use the same numbers as in Pro Tools
@@ -63,12 +70,14 @@ const isUad = ({ maker, product }: Pick<Insert, 'maker' | 'product'>, pluginId: 
  * control to a random value and reading what the AU saves: Pro-C 2, Pro-C 3, Pro-DS, Pro-L 2, Pro-MB,
  * Pro-Q 3, Pro-Q 4, Pro-R 2 and Timeless 3. Pro-C 2, Pro-DS, Pro-L 2, Pro-Q 3 and Pro-Q 4 also with
  * settings from Pro Tools, in LUNA, read back over another connection: the one that set them shows
- * them even when LUNA ignored them.
+ * them even when LUNA ignored them. UADx plugins only number their controls: 22 of them have the same ones
+ * in the same order in LUNA as in their AUs, and four were set in LUNA with settings from Pro Tools.
  */
 export function settingsFor({ maker, product, settings, settingNames }: Insert, pluginId: string): Settings | undefined {
-  if (settings && settingNames && isUad({ maker, product }, pluginId)) return { values: settings, controls: settings.length, names: settingNames };
+  if (settings && settingNames && isUad({ maker, product }, pluginId)) return { values: settings, controls: settings.length, normalized: true, names: settingNames };
+  if (settings && maker === 'UADx' && isNative(pluginId)) return { values: settings, controls: settings.length, normalized: true, inOrder: true };
   if (!settings || !product || maker !== 'FabF' || !/^com\.FabF\.au\.\w{4}_/.test(pluginId) || !pluginId.endsWith(`_${product}`)) return undefined;
-  return { values: settings, controls: settings.length + (EXTRA[product] ?? 0) };
+  return { values: settings, controls: settings.length + (EXTRA[product] ?? 0), normalized: false };
 }
 
 const plain = (name: string): string => name.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -80,10 +89,10 @@ const withoutVersion = (name: string): string => name.replace(/ v?\d+$/, '');
  */
 export function matchPlugin({ name, maker, product }: Insert, choices: readonly Choice[]): Matches {
   if (!name) return { exact: undefined, similar: [] };
-  const sameMaker = (c: Choice): boolean => !!maker && c.mono.startsWith(`com.${maker}.au.`);
-  // Pro Tools has "FabFilter Pro-L 2" where LUNA has "Pro-L 2".
+  const sameMaker = (c: Choice): boolean => !!maker && (maker === 'UADx' ? isNative(c.mono) : c.mono.startsWith(`com.${maker}.au.`));
+  // Pro Tools has "FabFilter Pro-L 2" where LUNA has "Pro-L 2", and "UADx Pure Plate Reverb" where it has "Pure Plate Reverb".
   const theirs = (c: Choice): string => {
-    const start = `${plain(c.manufacturer)} `;
+    const start = maker === 'UADx' ? 'uadx ' : `${plain(c.manufacturer)} `;
     return plain(name).startsWith(start) ? plain(name).slice(start.length) : plain(name);
   };
   const exact = choices.find((c) => isUad({ maker, product }, c.mono)) ?? choices.find((c) => sameMaker(c) && plain(c.name) === theirs(c));

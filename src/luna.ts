@@ -135,12 +135,12 @@ export class Cancelled extends Error {}
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The numbered controls of a loaded plugin, once it has this many or no more come. LUNA adds them one by one. */
-async function numberedControls(effect: Luna.Effect, expected: number): Promise<Map<string, Luna.Control>> {
+/** The controls of a loaded plugin by number, or by place, once it has this many or no more come. LUNA adds them one by one. */
+async function numberedControls(effect: Luna.Effect, expected: number, inOrder = false): Promise<Map<string, Luna.Control>> {
   await effect.controls.load();
   let found = new Map<string, Luna.Control>();
   for (let quiet = 0; quiet < (found.size === expected ? 2 : 20); quiet++) {
-    const now = new Map(effect.params.filter((p) => /^\d+$/.test(p.id)).map((p) => [p.id, p]));
+    const now = new Map(inOrder ? effect.params.map((p, i) => [String(i), p]) : effect.params.filter((p) => /^\d+$/.test(p.id)).map((p) => [p.id, p]));
     if (now.size !== found.size) quiet = 0;
     found = now;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -214,14 +214,19 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
     const { effect, pluginId, insert, split, what } = plan;
     const settings = settingsFor(insert, pluginId);
     if (!settings) continue;
-    const controls = await numberedControls(effect, settings.controls);
+    const controls = await numberedControls(effect, settings.controls, settings.inOrder);
     const bypass = effect.bypassControl.value;
     const values = settings.values.map((value, i) => ({ value, control: controls.get(String(i)) }));
-    const { names } = settings;
+    const { names, normalized } = settings;
     const fits = controls.size === settings.controls && values.every(({ control, value }, i) => {
       if (!control) return false;
-      if (names) return control.name.value === names[i] && value >= 0 && value <= 1;
+      if (names && control.name.value !== names[i]) return false;
       const steps = control.discrete.value ? control.numSteps.value : undefined;
+      if (normalized) {
+        // A switch or a menu has only so many places. The names already tell which it is.
+        const place = value * ((steps ?? 1) - 1);
+        return value >= 0 && value <= 1 && (!!names || Math.abs(place - Math.round(place)) < 1e-3);
+      }
       // Steps count from 0, or from -1 for a control whose default is that.
       const first = Math.min(0, Number(control.real.value));
       return steps === undefined || (Number.isInteger(value) && value >= first && value < first + steps);
@@ -230,13 +235,13 @@ async function insertPlugins(target: Luna.Session, session: Session, made: reado
       problems.push(`${what} is at its default settings, because LUNA has another version of it.`);
       continue;
     }
-    // A UAD-2 plugin has no bypass among its settings, but a power switch, which is one like the others.
-    const isBypass = (control: Luna.Control): boolean => !names && control.id === bypass;
+    // Universal Audio's have no bypass among their settings, but a power switch, which is one like the others.
+    const isBypass = (control: Luna.Control): boolean => !normalized && control.id === bypass;
     const isBypassed = values.some(({ control, value }) => isBypass(control!) && value === 1);
     // One that worked on all channels of a surround track together does something else on each of them.
     if (split && !insert.state && !isBypassed) heldBack.add(insert);
     else if (!insert.state && !isBypassed) off.delete(plan);
-    configured.push({ plan, values: values.flatMap(({ control, value }) => (isBypass(control!) || (names ? control!.normalized : control!.real).value === value ? [] : [{ control: control!, value, normalized: !!names }])) });
+    configured.push({ plan, values: values.flatMap(({ control, value }) => (isBypass(control!) || (normalized ? control!.normalized : control!.real).value === value ? [] : [{ control: control!, value, normalized }])) });
   }
   let copied = configured.length;
   if (configured.some((c) => c.values.length)) {

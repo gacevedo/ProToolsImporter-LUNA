@@ -40,7 +40,7 @@ Run LUNA at the session's sample rate. LUNA 3.1.4 can crash while it converts ma
 Settings are copied for **every plugin** from these makers, as long as LUNA has the same plugin:
 
 - **FabFilter**, in the same version: Pro-Q 3 settings do not go into Pro-Q 4.
-- **Universal Audio UAD-2**. The native UADx versions are not included yet.
+- **Universal Audio**, both UAD-2 and the native UADx, each into its own kind: UAD-2 settings do not go into the UADx version.
 
 The panel marks them: **settings are copied**. They are on or bypassed as in Pro Tools. After setting a plugin, the importer checks that LUNA took every value. If something does not fit, it bypasses the plugin and tells you.
 

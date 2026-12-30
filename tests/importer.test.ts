@@ -111,6 +111,8 @@ describe('reading a session', () => {
     expect(read({ settingsAsFloats: true, pluginSettings: { 'Lo-Fi': [{ d: -0.25 }, 3, { d: 15 }, -14] } }).get('Kick')!.map((i) => i.settings)).toEqual([undefined, [-0.25, 3, 15, -14]]);
     const named = [{ d: 0.25, name: 'Input' }, { d: 1, name: 'EQ In' }, { d: 0.5, name: 'Mix' }];
     expect(read({ pluginSettings: { 'Lo-Fi': named } }).get('Kick')![1]).toMatchObject({ settings: [0.25, 1, 0.5], settingNames: ['Input', 'EQ In', 'Mix'] });
+    const many = Array.from({ length: 12 }, (_, i) => ({ d: i / 16, numbered: true }));
+    expect(read({ pluginSettings: { 'Lo-Fi': many } }).get('Kick')![1]!.settings).toEqual(many.map((v) => v.d));
     expect(read({ pluginSettings: { 'Lo-Fi': [named[0]!, 3] } }).get('Kick')![1]!.settings).toBeUndefined();
     // Better no name than a wrong one.
     expect(read({ pluginsMissing: 1 }).get('Verb')).toEqual([{ slot: 'A', name: undefined }]);
@@ -776,6 +778,39 @@ describe('importing into LUNA', () => {
     expect(await run(['Ratio', 'Input', 'Meter', 'Power'])).toMatchObject({ result: { plugins: 1, copied: 0 }, bypassed: true, got: [0, 0, 0, 0] });
   }, 20_000);
 
+  it('gives a UADx plugin its settings in order', async () => {
+    const id = 'uaudio_pure_plate';
+    const controls = [['low_cut', 3], ['predelay', 0], ['power', 2]] as const;
+    const choice: Choice = { key: id, name: 'Pure Plate Reverb', manufacturer: 'Universal Audio', mono: id, stereo: id, instrument: false };
+    const run = async (values: number[], fixture: Partial<Fixture> = {}) => {
+      const { engine, target, folder, options } = await connected();
+      engine.addPlugin(id, { name: 'Pure Plate Reverb' });
+      const inner = engine as unknown as { addControl(path: string, type: string, options: object): void; setValue(path: string, name: string, value: unknown): void };
+      const set = inner.setValue.bind(engine);
+      // These have a power switch in place of a bypass, and no input control unless it is one of their own.
+      inner.setValue = (path, name, value) => (/\/effect_\d\/controls\/(bypass|input)$/.test(path) ? undefined : set(path, name, name === 'bypass_control' && value === 'bypass' ? 'power' : value));
+      const add = inner.addControl.bind(engine);
+      inner.addControl = (path, type, o) => {
+        const effect = /^(.*\/effects\/effect_\d)\/controls\/bypass$/.exec(path)?.[1];
+        if (/\/effect_\d\/controls\/input$/.test(path)) return;
+        if (!effect) return add(path, type, o);
+        for (const [name, steps] of controls) {
+          add(`${effect}/controls/${name}`, 'parameter', { discrete: steps > 0, value: 0, real: 0, str: '', automatable: true });
+          for (const [key, value] of Object.entries({ name, initialized: true, num_steps: steps, normalized_value: name === 'power' ? 1 : 0 })) engine.setValue(`${effect}/controls/${name}`, key, value);
+        }
+      };
+      const pluginSettings = { 'UADx Pure Plate Reverb': values.map((d) => ({ d, numbered: true })) };
+      const session = parsePtx(buildPtx({ ...SESSION, plugins: { Kick: ['UADx Pure Plate Reverb'] }, pluginMaker: 'UADx', pluginProduct: 'U3C2', pluginSettings, ...fixture }));
+      const result = await importInto(target, { session, tracks: arrange(session).tracks, midi: [], folder, inserts: new Map([['UADx Pure Plate Reverb', choice]]) }, options);
+      await engine.settled();
+      const effect = target.channelsInOrder.find((c) => c.name.value === 'Kick')!.effects.byId('effect_0')!;
+      return { result, got: controls.slice(0, 2).map(([name]) => engine.value(effect.controls.byId(name)!.path, 'normalized_value')) };
+    };
+    expect(await run([0.5, 0.26, 1])).toMatchObject({ result: { plugins: 1, copied: 1, problems: [] }, got: [0.5, 0.26] });
+    // One setting too few, or a place that a menu does not have.
+    for (const values of [[0.5, 0.26], [0.3, 0.26, 1]]) expect(await run(values)).toMatchObject({ result: { plugins: 1, copied: 0 }, got: [0, 0] });
+  }, 20_000);
+
   it('makes folders inside folders, in the order Pro Tools shows them', async () => {
     const { engine, target, folder, options, tracks } = await connected();
     const order = ['Bass', 'Band', 'Drums', 'Kick', 'Verb', 'Empty', 'Keys'];
@@ -944,15 +979,23 @@ describe('finding plugins in LUNA', () => {
   it('knows a UAD-2 plugin by its code', () => {
     const pultec = { slot: 'A', name: 'UAD Pultec EQP-1A', maker: 'VSTw', product: 'NAAU', settings: [0.5], settingNames: ['Mix'] };
     expect(matchPlugin(pultec, choices).exact?.name).toBe('UAD Pultec EQP-1A');
-    expect(settingsFor(pultec, 'com.universal_audio_inc.vst.NAAU')).toEqual({ values: [0.5], controls: 1, names: ['Mix'] });
+    expect(settingsFor(pultec, 'com.universal_audio_inc.vst.NAAU')).toEqual({ values: [0.5], controls: 1, normalized: true, names: ['Mix'] });
     expect(settingsFor(pultec, 'com.universal_audio_inc.vst.ZAAU')).toBeUndefined();
     expect(matchPlugin({ ...pultec, maker: 'BFD ' }, choices).exact).toBeUndefined();
+  });
+
+  it('knows a UADx plugin by its name, and not the UAD-2 one', () => {
+    const plate = { slot: 'A', name: 'UADx Pure Plate Reverb', maker: 'UADx', product: 'U3C2', settings: [0.5] };
+    const both = choicesFrom([row('com.universal_audio_inc.vst.PLAU', 'UAD Pure Plate Reverb', 'universal_audio_inc'), row('uaudio_pure_plate', 'Pure Plate Reverb', 'Universal Audio')], new Set());
+    expect(matchPlugin(plate, both).exact?.mono).toBe('uaudio_pure_plate');
+    expect(settingsFor(plate, 'uaudio_pure_plate')).toEqual({ values: [0.5], controls: 1, normalized: true, inOrder: true });
+    expect(settingsFor(plate, 'com.universal_audio_inc.vst.PLAU')).toBeUndefined();
   });
 
   it('copies settings only into the same FabFilter plugin', () => {
     const settings = Array.from({ length: 20 }, (_, i) => i);
     const deEsser = { slot: 'A', name: 'FabFilter Pro-DS', maker: 'FabF', product: 'FPSr', settings };
-    expect(settingsFor(deEsser, 'com.FabF.au.aumf_FPSr')).toEqual({ values: settings, controls: 20 });
+    expect(settingsFor(deEsser, 'com.FabF.au.aumf_FPSr')).toEqual({ values: settings, controls: 20, normalized: false });
     // LUNA has one more for this plugin.
     expect(settingsFor({ ...deEsser, product: 'FL2p' }, 'com.FabF.au.aumf_FL2p')).toMatchObject({ controls: 21 });
     expect(settingsFor(deEsser, 'com.FabF.au.aumf_FL2p')).toBeUndefined();
